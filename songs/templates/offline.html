@@ -28,8 +28,8 @@
 <script>
     if ('caches' in window) {
         Promise.all([
-            caches.open('djangopwa-v3'),
-            caches.open('djangopwa-dynamic-v3')
+            caches.open('djangopwa-v4'),
+            caches.open('djangopwa-dynamic-v4')
         ]).then(function(allCaches) {
             let allKeys = [];
             return Promise.all(

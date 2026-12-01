@@ -1,5 +1,5 @@
-var staticCacheName = 'djangopwa-v3';
-var dynamicCacheName = 'djangopwa-dynamic-v3';
+var staticCacheName = 'djangopwa-v4';
+var dynamicCacheName = 'djangopwa-dynamic-v4';
 var filesToCache = [
     '/',
     '/songs/',
@@ -32,15 +32,42 @@ self.addEventListener('activate', function(event) {
                     return caches.delete(cache);
                 })
             );
+        }).then(function() {
+            return self.clients.claim();
         })
     );
-    return self.clients.claim();
 });
 
-// Fetch event: Network first for songs and MP3s, cache as fallback
+// Network first, fall back to the cache, then to an optional offline page.
+// Pages must be network-first so a player/markup fix reaches users who
+// already have the old HTML cached.
+function networkFirst(event, fallbackUrl) {
+    return fetch(event.request).then(function(response) {
+        if (response && response.status === 200 && response.type === 'basic') {
+            var copy = response.clone();
+            event.waitUntil(
+                caches.open(dynamicCacheName).then(function(cache) {
+                    return cache.put(event.request, copy);
+                })
+            );
+        }
+        return response;
+    }).catch(function() {
+        return caches.match(event.request).then(function(cached) {
+            if (cached) return cached;
+            if (fallbackUrl) {
+                return caches.match(fallbackUrl).then(function(offline) {
+                    return offline || Response.error();
+                });
+            }
+            return Response.error();
+        });
+    });
+}
+
 self.addEventListener('fetch', function(event) {
     var requestUrl = new URL(event.request.url);
-    
+
     // Skip non-GET requests
     if (event.request.method !== 'GET') {
         return;
@@ -51,68 +78,20 @@ self.addEventListener('fetch', function(event) {
         return;
     }
 
-    // Handle song pages - Cache first, update in background
-    if (requestUrl.pathname.startsWith('/songs/') && !requestUrl.pathname.includes('/add')) {
-        event.respondWith(
-            caches.match(event.request).then(function(response) {
-                var fetchPromise = fetch(event.request).then(function(networkResponse) {
-                    if (networkResponse && networkResponse.status === 200) {
-                        return caches.open(dynamicCacheName).then(function(cache) {
-                            cache.put(event.request, networkResponse.clone());
-                            return networkResponse;
-                        });
-                    }
-                    return networkResponse;
-                });
-                
-                return response || fetchPromise;
-            }).catch(function() {
-                return caches.match('/offline/');
-            })
-        );
+    // Media: never intercept. Audio/video seeking depends on the server
+    // receiving Range requests untouched; a cached 200 response here would
+    // make mobile browsers unable to seek (playback jumps back to 0:00).
+    if (requestUrl.pathname.startsWith('/media/')) {
         return;
     }
 
-    // Handle MP3 files and media - Cache first for faster playback
-    // if (requestUrl.pathname.includes('/media/') && (requestUrl.pathname.endsWith('.mp3') || requestUrl.pathname.endsWith('.mp4'))) {
-    //     event.respondWith(
-    //         caches.match(event.request).then(function(response) {
-    //             if (response) {
-    //                 console.log('[ServiceWorker] Serving MP3 from cache:', requestUrl.pathname);
-    //                 return response;
-    //             }
-    //             
-    //             console.log('[ServiceWorker] Fetching and caching MP3:', requestUrl.pathname);
-    //             return fetch(event.request).then(function(fetchResponse) {
-    //                 if (fetchResponse && fetchResponse.status === 200) {
-    //                     return caches.open(dynamicCacheName).then(function(cache) {
-    //                         cache.put(event.request, fetchResponse.clone());
-    //                         return fetchResponse;
-    //                     });
-    //                 }
-    //                 return fetchResponse;
-    //             }).catch(function() {
-    //                 console.log('[ServiceWorker] MP3 fetch failed:', requestUrl.pathname);
-    //             });
-    //         })
-    //     );
-    //     return;
-    // }
+    // Song pages - network first so player fixes are picked up immediately,
+    // cached copy only when offline.
+    if (requestUrl.pathname.startsWith('/songs/') && !requestUrl.pathname.includes('/add')) {
+        event.respondWith(networkFirst(event, '/offline/'));
+        return;
+    }
 
-    // Default: Network first, fallback to cache
-    event.respondWith(
-        fetch(event.request).then(function(response) {
-            if (response && response.status === 200 && requestUrl.origin === location.origin) {
-                return caches.open(dynamicCacheName).then(function(cache) {
-                    cache.put(event.request, response.clone());
-                    return response;
-                });
-            }
-            return response;
-        }).catch(function() {
-            return caches.match(event.request).then(function(response) {
-                return response || caches.match('/offline/');
-            });
-        })
-    );
+    // Default: network first, fallback to cache
+    event.respondWith(networkFirst(event, '/offline/'));
 });

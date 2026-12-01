@@ -827,7 +827,7 @@ App.
     </script>
 
     <script>
-        document.getElementById('edit-lyrics-btn').addEventListener('click', function () {
+        document.getElementById('edit-lyrics-btn')?.addEventListener('click', function () {
             const lyricsContent = document.getElementById('lyrics-content');
             if (lyricsContent.contentEditable === "true") {
                 lyricsContent.contentEditable = "false";
@@ -860,7 +860,7 @@ App.
             });
         });
 
-        document.getElementById('add-mp3-btn').addEventListener('click', function () {
+        document.getElementById('add-mp3-btn')?.addEventListener('click', function () {
             const file = document.getElementById('new-mp3-file').files[0];
             const voicePart = document.getElementById('new-mp3-voice').value;
 
@@ -917,7 +917,7 @@ App.
         }
 
         // 📝 Edit & Add Notes
-        document.getElementById('add-note-btn').addEventListener('click', function () {
+        document.getElementById('add-note-btn')?.addEventListener('click', function () {
             const section = document.getElementById('new-note-section').value;
             const content = document.getElementById('new-note-content').value;
             if (section && content) addNote(section, content);
@@ -933,7 +933,7 @@ App.
         }
 
         // 🔗 Edit & Add References
-        document.getElementById('add-reference-btn').addEventListener('click', function () {
+        document.getElementById('add-reference-btn')?.addEventListener('click', function () {
             const link = document.getElementById('new-reference-link').value;
             if (link) addReference(link);
         });
@@ -951,7 +951,7 @@ App.
 
     <script>
         // Delete song code
-        document.getElementById('delete-song-btn').addEventListener('click', function () {
+        document.getElementById('delete-song-btn')?.addEventListener('click', function () {
             if (confirm("Are you sure you want to delete this song?")) {
                 fetch("{% url 'delete-song' song.id %}", {
                     method: 'DELETE',

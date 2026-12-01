@@ -38,6 +38,7 @@
           id="seek-bar"
           class="w-full h-1 bg-pyc-orange/30 rounded-lg appearance-none cursor-pointer range-lg [&::-webkit-slider-thumb]:bg-pyc-orange [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 md:[&::-webkit-slider-thumb]:w-4 md:[&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-moz-range-thumb]:bg-pyc-orange [&::-moz-range-thumb]:w-3 [&::-moz-range-thumb]:h-3 md:[&::-moz-range-thumb]:w-4 md:[&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full"
           value="0"
+          max="100"
         />
         <small class="text-white ml-2 md:ml-4 text-xs md:text-sm whitespace-nowrap">
           <span id="current-time">0:00</span> /
@@ -51,6 +52,10 @@
 </div>
 
 <script>
+    /* ------------------------------------------------------------------
+       Player state. These are global bindings on purpose: the lyric-sync
+       block below uses them too.
+       ------------------------------------------------------------------ */
     const mp3VoiceTitle = document.getElementById("mp3-voice-title");
     const audioPlayer = document.getElementById("audio-player");
     const playPauseBtn = document.getElementById("play-pause-btn");
@@ -61,65 +66,100 @@
     const totalTimeDisplay = document.getElementById("total-time");
     const audioBar = document.getElementById("audio-player-bar");
     const mp3List = document.querySelectorAll(".mp3-voice");
+    const lyricLines = document.querySelectorAll(".lyric-line");
 
     let playlist = [];
     let mp3Names = [];
     let currentTrackIndex = 0;
-    let isSeeking = false; // Flag to prevent timeupdate interference
-    let pendingSeekTime = null;
+    let isSeeking = false;       // true while the user drags the scrub bar
+    let draggedSeekPercent = null; // value captured during the drag
+    let pendingSeekTime = null;  // seek queued until the media can accept it
+    let timestamps = {};         // seconds -> lyric line id
+    let timestampKeys = [];      // sorted keys of `timestamps`
+    let currentLine = null;      // currently highlighted lyric line
 
-    function hasUsableMetadata() {
-        return Number.isFinite(audioPlayer.duration) && audioPlayer.duration > 0;
+    /* ----------------------------- helpers --------------------------- */
+
+    // Mobile browsers report Infinity/NaN for `duration` while a stream is
+    // not fully buffered. Never run arithmetic on those values.
+    function getDuration() {
+        const duration = audioPlayer.duration;
+        return Number.isFinite(duration) && duration > 0 ? duration : null;
     }
+
+    // The window the media can currently seek within, or null when it has none.
+    function getSeekableRange() {
+        const seekable = audioPlayer.seekable;
+        if (!seekable || seekable.length === 0) return null;
+        const start = seekable.start(0);
+        const end = seekable.end(0);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+        return { start: start, end: end };
+    }
+
+    function canSeekNow() {
+        return audioPlayer.readyState >= 1 && (getSeekableRange() !== null || getDuration() !== null);
+    }
+
+    function formatTime(seconds) {
+        if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+        const minutes = Math.floor(seconds / 60);
+        const secs = Math.floor(seconds % 60);
+        return `${minutes}:${secs < 10 ? "0" : ""}${secs}`;
+    }
+
+    function updateSeekDisplay(time) {
+        currentTimeDisplay.textContent = formatTime(time);
+        const duration = getDuration();
+        if (duration === null) return;
+        seekBar.value = Math.min(100, Math.max(0, (time / duration) * 100));
+    }
+
+    /* ----------------------------- seeking --------------------------- */
 
     function seekToTime(seconds) {
         const target = Number(seconds);
         if (!Number.isFinite(target)) return;
 
-        if (hasUsableMetadata()) {
-            const clamped = Math.max(0, Math.min(target, audioPlayer.duration));
-            audioPlayer.currentTime = clamped;
-            currentTimeDisplay.textContent = formatTime(clamped);
-            seekBar.value = (clamped / audioPlayer.duration) * 100;
-            pendingSeekTime = null;
+        const range = getSeekableRange();
+        const duration = getDuration();
+
+        // Nothing loaded or seekable yet: remember the request and apply it
+        // as soon as the element reports it can seek.
+        if (range === null && duration === null) {
+            pendingSeekTime = Math.max(0, target);
             return;
         }
 
-        pendingSeekTime = Math.max(0, target);
+        // Clamp into what is actually seekable. Without a known duration we
+        // must not seek past the buffered window, or the browser restarts
+        // the download from byte 0.
+        const lower = range ? range.start : 0;
+        const upper = duration !== null ? duration : range.end;
+        const clamped = Math.min(Math.max(target, lower), upper);
+
+        try {
+            audioPlayer.currentTime = clamped;
+        } catch (error) {
+            // iOS throws InvalidStateError until the element is ready.
+            pendingSeekTime = Math.max(0, target);
+            return;
+        }
+
+        pendingSeekTime = null;
+        updateSeekDisplay(clamped); // optimistic; timeupdate/seeked corrects it
     }
 
     function applyPendingSeek() {
-        if (pendingSeekTime === null || !hasUsableMetadata()) return;
-        const target = pendingSeekTime;
-        pendingSeekTime = null;
-        seekToTime(target);
+        if (pendingSeekTime === null || !canSeekNow()) return;
+        seekToTime(pendingSeekTime);
     }
 
-    // Function to load and play track
-    function loadTrack(index) {
-        if (index < 0 || index >= playlist.length) return;
-        currentTrackIndex = index;
-        mp3VoiceTitle.textContent = mp3Names[currentTrackIndex];
-        audioPlayer.src = playlist[currentTrackIndex];
-        audioPlayer.play().catch(() => {});
-        updatePlayPauseButton();
-        audioBar.classList.remove("hidden"); // Show player when track starts
-        document.body.classList.add("pyc-audio-active");
-    }
+    /* ---------------------------- playback --------------------------- */
 
-    // Function to toggle play/pause
-    function togglePlayPause() {
-        if (audioPlayer.paused) {
-            audioPlayer.play();
-        } else {
-            audioPlayer.pause();
-        }
-        updatePlayPauseButton();
-    }
-
-    // Update play/pause button icon
     function updatePlayPauseButton() {
         const icon = playPauseBtn.querySelector("i");
+        if (!icon) return;
         if (audioPlayer.paused) {
             icon.classList.remove("fa-pause");
             icon.classList.add("fa-play");
@@ -129,206 +169,281 @@
         }
     }
 
-    // Play next track
+    function reportPlayFailure(error) {
+        // AbortError only means a newer load replaced this one.
+        if (error && error.name === "AbortError") return;
+        console.warn("Audio playback could not start:", error && error.name, error && error.message);
+    }
+
+    function loadTrack(index) {
+        if (index < 0 || index >= playlist.length) return;
+
+        currentTrackIndex = index;
+        mp3VoiceTitle.textContent = mp3Names[currentTrackIndex];
+
+        // Never carry seek/playback state across tracks.
+        pendingSeekTime = null;
+        draggedSeekPercent = null;
+        isSeeking = false;
+        currentTimeDisplay.textContent = formatTime(0);
+        totalTimeDisplay.textContent = formatTime(0);
+        seekBar.value = 0;
+
+        audioPlayer.src = playlist[currentTrackIndex];
+        audioPlayer.load();
+
+        const playback = audioPlayer.play();
+        if (playback && typeof playback.catch === "function") {
+            playback.catch(reportPlayFailure);
+        }
+
+        updatePlayPauseButton();
+        audioBar.classList.remove("hidden");
+        document.body.classList.add("pyc-audio-active");
+    }
+
+    function togglePlayPause() {
+        if (audioPlayer.paused) {
+            const playback = audioPlayer.play();
+            if (playback && typeof playback.catch === "function") {
+                playback.catch(reportPlayFailure);
+            }
+        } else {
+            audioPlayer.pause();
+        }
+        updatePlayPauseButton();
+    }
+
     function playNextTrack() {
-        if (currentTrackIndex < playlist.length - 1) {
-            loadTrack(currentTrackIndex + 1);
-        }
+        if (currentTrackIndex < playlist.length - 1) loadTrack(currentTrackIndex + 1);
     }
 
-    // Play previous track
     function playPreviousTrack() {
-        if (currentTrackIndex > 0) {
-            loadTrack(currentTrackIndex - 1);
-        }
+        if (currentTrackIndex > 0) loadTrack(currentTrackIndex - 1);
     }
-    // Update seek bar and time
+
     function updateSeekBar() {
-        // Don't update if user is currently seeking
         if (isSeeking) return;
-        
-        if (audioPlayer.duration && !isNaN(audioPlayer.duration)) {
-            const progress = (audioPlayer.currentTime / audioPlayer.duration) * 100;
-            seekBar.value = progress;
+
+        // Unknown duration: keep the elapsed time honest, leave the bar alone.
+        if (getDuration() === null) {
             currentTimeDisplay.textContent = formatTime(audioPlayer.currentTime);
+            return;
         }
+
+        updateSeekDisplay(audioPlayer.currentTime);
     }
 
-    // Seek to position
-    function seekAudio() {
-        if (audioPlayer.duration && !isNaN(audioPlayer.duration)) {
-            const percent = seekBar.value;
-            seekToTime((percent / 100) * audioPlayer.duration);
-        }
-        isSeeking = false; // Re-enable automatic updates
+    function syncTotalTime() {
+        const duration = getDuration();
+        if (duration !== null) totalTimeDisplay.textContent = formatTime(duration);
     }
 
-    // Format time helper function
-    function formatTime(seconds) {
-        const minutes = Math.floor(seconds / 60);
-        const secs = Math.floor(seconds % 60);
-        return `${minutes}:${secs < 10 ? "0" : ""}${secs}`;
+    /* -------------------------- lyric syncing ------------------------ */
+
+    function resetLyricHighlights() {
+        lyricLines.forEach(function (line) {
+            line.classList.remove("active", "played");
+        });
+        currentLine = null;
     }
 
-    // Event listener for clicking an MP3 file
-    mp3List.forEach((mp3Item, index) => {
+    function processTimestamps(mp3Id) {
+        timestamps = {};
+        timestampKeys = [];
+
+        lyricLines.forEach(function (line) {
+            let parsed;
+            try {
+                parsed = JSON.parse(line.dataset.timestamps || "{}");
+            } catch (error) {
+                return; // a malformed data attribute must not break seeking
+            }
+            if (!parsed || !Object.prototype.hasOwnProperty.call(parsed, mp3Id)) return;
+
+            const seconds = Number(parsed[mp3Id]);
+            if (!Number.isFinite(seconds)) return;
+
+            timestamps[seconds] = line.dataset.lineId;
+        });
+
+        timestampKeys = Object.keys(timestamps)
+            .map(Number)
+            .sort(function (a, b) { return a - b; });
+    }
+
+    /* --------------------------- track picker ------------------------ */
+
+    mp3List.forEach(function (mp3Item) {
         mp3Item.addEventListener("click", function () {
             const mp3Url = this.getAttribute("data-mp3-url");
             const mp3VoicePart = this.getAttribute("data-mp3-voice-part");
             const mp3Id = this.getAttribute("data-mp3-id");
+            if (!mp3Url) return;
 
-            // If the song is already in the playlist, just play it
+            // If the track is already in the playlist, just play it.
             if (playlist.includes(mp3Url)) {
                 currentTrackIndex = playlist.indexOf(mp3Url);
             } else {
                 playlist.push(mp3Url);
-                mp3Names.push(mp3VoicePart)
+                mp3Names.push(mp3VoicePart || "Audio");
                 currentTrackIndex = playlist.length - 1;
             }
 
-            // Set context for lyric syncing
+            // Set context for lyric syncing.
             if (mp3Id) {
                 audioPlayer.dataset.currentMp3Id = mp3Id;
                 processTimestamps(mp3Id);
-                
-                // Reset lyric highlights
-                lyricLines.forEach(line => {
-                    line.classList.remove('active', 'played');
-                });
-                currentLine = null;
+                resetLyricHighlights();
             }
 
             loadTrack(currentTrackIndex);
 
             if (window.pycTrack) {
-                window.pycTrack('Practice', 'Play part', '{{ song.title|escapejs }}' + ' — ' + (mp3VoicePart || 'audio'));
+                window.pycTrack("Practice", "Play part", "{{ song.title|escapejs }}" + " — " + (mp3VoicePart || "audio"));
             }
         });
     });
 
-    // Event listeners for controls
+    /* ---------------------------- controls --------------------------- */
+
     playPauseBtn.addEventListener("click", togglePlayPause);
     prevBtn.addEventListener("click", playPreviousTrack);
     nextBtn.addEventListener("click", playNextTrack);
+
     audioPlayer.addEventListener("timeupdate", updateSeekBar);
-    audioPlayer.addEventListener("loadedmetadata", () => {
-        totalTimeDisplay.textContent = formatTime(audioPlayer.duration);
+    audioPlayer.addEventListener("play", updatePlayPauseButton);
+    audioPlayer.addEventListener("pause", updatePlayPauseButton);
+    audioPlayer.addEventListener("ended", playNextTrack);
+
+    audioPlayer.addEventListener("loadedmetadata", function () {
+        syncTotalTime();
         seekBar.max = 100;
-        seekBar.value = 0;
         applyPendingSeek();
     });
+
+    // Fires when a stream switches from Infinity to a real duration.
+    audioPlayer.addEventListener("durationchange", syncTotalTime);
     audioPlayer.addEventListener("canplay", applyPendingSeek);
-    seekBar.addEventListener("input", function() {
-        // Set flag to prevent timeupdate from interfering
+    audioPlayer.addEventListener("progress", applyPendingSeek);
+    audioPlayer.addEventListener("seeked", function () {
+        isSeeking = false;
+        draggedSeekPercent = null;
+        updateSeekBar();
+    });
+
+    audioPlayer.addEventListener("error", function () {
+        const error = audioPlayer.error;
+        const messages = {
+            1: "loading aborted",
+            2: "network error",
+            3: "decode error",
+            4: "format not supported or source unavailable"
+        };
+        const code = error ? error.code : 0;
+        console.warn("Audio error:", messages[code] || "unknown", audioPlayer.currentSrc);
+    });
+
+    // Preview while dragging, commit once on release. The previous version
+    // also hooked mousedown/mouseup/touchstart/touchend/pointerup, which
+    // fired two seeks per touch and could snap the bar back to the old spot.
+    seekBar.addEventListener("input", function () {
         isSeeking = true;
-        
-        // Update time display while dragging
-        if (audioPlayer.duration && !isNaN(audioPlayer.duration)) {
-            const percent = seekBar.value;
-            const newTime = (percent / 100) * audioPlayer.duration;
-            currentTimeDisplay.textContent = formatTime(newTime);
-            seekToTime(newTime);
+
+        const percent = Number(seekBar.value);
+        if (!Number.isFinite(percent)) return;
+        draggedSeekPercent = percent;
+
+        const duration = getDuration();
+        if (duration !== null) {
+            currentTimeDisplay.textContent = formatTime((percent / 100) * duration);
         }
     });
-    seekBar.addEventListener("change", seekAudio);
-    seekBar.addEventListener("mousedown", () => isSeeking = true);
-    seekBar.addEventListener("touchstart", () => isSeeking = true);
-    seekBar.addEventListener("mouseup", seekAudio);
-    seekBar.addEventListener("touchend", seekAudio);
-    seekBar.addEventListener("pointerup", seekAudio);
-    audioPlayer.addEventListener("ended", playNextTrack);
+
+    seekBar.addEventListener("change", function () {
+        // Use the value captured during the drag: a timeupdate may already
+        // have rewritten `seekBar.value` back to the playing position.
+        const percent = draggedSeekPercent !== null ? draggedSeekPercent : Number(seekBar.value);
+        const duration = getDuration();
+
+        if (duration !== null && Number.isFinite(percent)) {
+            seekToTime((percent / 100) * duration);
+        }
+
+        draggedSeekPercent = null;
+        isSeeking = false;
+    });
+
+    // Safety net for browsers that do not fire `change` on a range input:
+    // stop suppressing timeupdate. This never triggers a seek itself.
+    ["touchend", "pointerup", "mouseup"].forEach(function (eventName) {
+        seekBar.addEventListener(eventName, function () {
+            isSeeking = false;
+        });
+    });
 </script>
 
 <!-- Highlight lyrics as song plays -->
 <script>
-    const lyricLines = document.querySelectorAll('.lyric-line');
-    let timestamps = {};
-    let currentLine = null;
-
-    // Process timestamps for current MP3 - MUST be globally accessible
-    function processTimestamps(mp3Id) {
-        timestamps = {};
-        // console.log(`🎶 Processing timestamps for MP3 ID: ${mp3Id}`);
-
-        lyricLines.forEach(line => {
-            const lineId = line.dataset.lineId;
-            // console.log(`🔹 Processing Lyric Line ID: ${lineId}`);
-
-            const lineTimestamps = JSON.parse(line.dataset.timestamps);
-            // console.log(`📌 Timestamps Data for Line ${lineId}: `, lineTimestamps);
-
-            if (lineTimestamps[mp3Id]) {
-                timestamps[lineTimestamps[mp3Id]] = lineId;
-                // console.log(`✅ Mapped Timestamp: ${lineTimestamps[mp3Id]}s -> Line ${lineId}`);
-            }
-        });
-
-        // console.log("🕒 Final Timestamps Map: ", timestamps);
-    }
-
     function updateLyrics(currentTime) {
-        const times = Object.keys(timestamps).map(Number).sort((a, b) => a - b);
+        if (timestampKeys.length === 0) return;
 
-        if (times.length === 0) return;
-
-        // Find the latest timestamp that has already passed
-        const lastPassedTimestamp = times
-            .filter(t => currentTime >= t)
-            .pop(); // gets the most recent one (closest in the past)
-
-        // No timestamps reached yet
-        if (lastPassedTimestamp === undefined) return;
-
-        const nextLineId = timestamps[lastPassedTimestamp];
-
-        if (!currentLine || currentLine.dataset.lineId !== nextLineId) {
-            // Mark old line as played
-            if (currentLine) {
-                currentLine.classList.remove('active');
-                currentLine.classList.add('played');
-            }
-
-            // Activate new line
-            currentLine = document.querySelector(`.lyric-line[data-line-id="${nextLineId}"]`);
-            if (currentLine) {
-                currentLine.classList.add('active');
-                currentLine.classList.remove('played');
-                currentLine.scrollIntoView({
-                    behavior: 'smooth',
-                    block: 'center'
-                });
+        // Most recent timestamp that has already passed.
+        let lastPassed = null;
+        for (let i = 0; i < timestampKeys.length; i += 1) {
+            if (currentTime >= timestampKeys[i]) {
+                lastPassed = timestampKeys[i];
+            } else {
+                break;
             }
         }
-    }
-    // Click on lyric line to seek to that timestamp
-    lyricLines.forEach(line => {
-        line.addEventListener('click', function() {
-            const lineId = this.dataset.lineId;
-            const lineTimestamps = JSON.parse(this.dataset.timestamps);
-            const currentMp3Id = audioPlayer.dataset.currentMp3Id;
+        if (lastPassed === null) return;
 
-            if (currentMp3Id && Object.prototype.hasOwnProperty.call(lineTimestamps, currentMp3Id)) {
-                seekToTime(lineTimestamps[currentMp3Id]);
+        const nextLineId = timestamps[lastPassed];
+        if (currentLine && currentLine.dataset.lineId === nextLineId) return;
+
+        if (currentLine) {
+            currentLine.classList.remove("active");
+            currentLine.classList.add("played");
+        }
+
+        currentLine = document.querySelector('.lyric-line[data-line-id="' + nextLineId + '"]');
+        if (!currentLine) return;
+
+        currentLine.classList.add("active");
+        currentLine.classList.remove("played");
+
+        // Don't fight the user's finger while they drag the scrub bar.
+        if (!isSeeking) {
+            currentLine.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+    }
+
+    // Click a lyric line to seek to its timestamp for the current track.
+    lyricLines.forEach(function (line) {
+        line.addEventListener("click", function () {
+            const currentMp3Id = audioPlayer.dataset.currentMp3Id;
+            if (!currentMp3Id) return;
+
+            let lineTimestamps;
+            try {
+                lineTimestamps = JSON.parse(this.dataset.timestamps || "{}");
+            } catch (error) {
+                return;
             }
+            if (!lineTimestamps || !Object.prototype.hasOwnProperty.call(lineTimestamps, currentMp3Id)) return;
+
+            seekToTime(lineTimestamps[currentMp3Id]);
         });
     });
 
-    // Update lyrics on timeupdate
-    audioPlayer.addEventListener('timeupdate', () => {
-        // console.log(`🎼 Audio Time Update: ${audioPlayer.currentTime}s`);
+    audioPlayer.addEventListener("timeupdate", function () {
         updateLyrics(audioPlayer.currentTime);
     });
 
-    // Reset lyrics when audio ends
-    audioPlayer.addEventListener('ended', () => {
-        // console.log("🏁 Audio Ended: Resetting Lyrics.");
-        if (currentLine) {
-            currentLine.classList.remove('active');
-        }
-        lyricLines.forEach(line => line.classList.remove('played'));
-        currentLine = null;
+    // Reset lyrics when audio ends.
+    audioPlayer.addEventListener("ended", function () {
+        if (currentLine) currentLine.classList.remove("active");
+        resetLyricHighlights();
     });
-
-    // console.log("🎬 Script Setup Complete!");
-
 </script>
