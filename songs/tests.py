@@ -1,8 +1,10 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from django.test import TestCase
+from django.contrib.auth.models import User
+from django.test import Client, TestCase
 
+from .models import Playlist, Song
 from .musicxml import extract_voicenotes_from_musicxml
 
 
@@ -135,3 +137,124 @@ class SongRequestTests(TestCase):
 
         self.assertEqual(payload['allowed_mentions'], {'parse': []})
         self.assertEqual(payload['embeds'][0]['title'], '🎵 New song request')
+
+
+class PlaylistTests(TestCase):
+    def setUp(self):
+        self.song = Song.objects.create(title="Way Maker", lyrics="You are here")
+        self.other_song = Song.objects.create(title="Great Are You Lord", lyrics="It's your breath")
+
+    def create_playlist(self, client, name="Sunday rehearsal"):
+        return client.post('/playlists/create/', {'name': name}, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+
+    def test_guest_can_create_playlist_and_add_song(self):
+        response = self.create_playlist(self.client)
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload['success'])
+
+        playlist = Playlist.objects.get()
+        self.assertIsNone(playlist.owner)
+
+        add = self.client.post(
+            f'/playlists/{playlist.id}/add-song/',
+            {'song_id': self.song.id},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(add.status_code, 200)
+        self.assertTrue(add.json()['created'])
+        self.assertEqual(playlist.song_count, 1)
+
+        detail = self.client.get(playlist.get_absolute_url())
+        self.assertContains(detail, "Way Maker")
+
+    def test_another_session_cannot_edit_a_guest_playlist(self):
+        self.create_playlist(self.client)
+        playlist = Playlist.objects.get()
+
+        stranger = Client()
+        response = stranger.post(
+            f'/playlists/{playlist.id}/add-song/',
+            {'song_id': self.song.id},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(playlist.song_count, 0)
+
+    def test_signed_in_owner_can_edit_from_any_device(self):
+        user = User.objects.create_user('singer', 'singer@example.com', 'secret-pass-123')
+        self.client.force_login(user)
+        response = self.create_playlist(self.client)
+        playlist = Playlist.objects.get()
+        self.assertEqual(playlist.owner, user)
+
+        second_device = Client()
+        second_device.force_login(user)
+        add = second_device.post(
+            f'/playlists/{playlist.id}/add-song/',
+            {'song_id': self.other_song.id},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(add.status_code, 200)
+
+    def test_private_playlist_is_hidden_from_others(self):
+        self.create_playlist(self.client)
+        playlist = Playlist.objects.get()
+        self.client.post(
+            f'/playlists/{playlist.id}/visibility/',
+            {'is_public': '0'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        playlist.refresh_from_db()
+        self.assertFalse(playlist.is_public)
+
+        stranger = Client()
+        self.assertEqual(stranger.get(playlist.get_absolute_url()).status_code, 404)
+        self.assertEqual(self.client.get(playlist.get_absolute_url()).status_code, 200)
+
+    def test_move_song_reorders_the_setlist(self):
+        self.create_playlist(self.client)
+        playlist = Playlist.objects.get()
+        for song in (self.song, self.other_song):
+            self.client.post(
+                f'/playlists/{playlist.id}/add-song/',
+                {'song_id': song.id},
+                HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+            )
+
+        self.client.post(
+            f'/playlists/{playlist.id}/move-song/',
+            {'song_id': self.other_song.id, 'direction': 'up'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        ordered = list(playlist.items.values_list('song__title', flat=True))
+        self.assertEqual(ordered, ["Great Are You Lord", "Way Maker"])
+
+    def test_remove_song_updates_the_setlist(self):
+        self.create_playlist(self.client)
+        playlist = Playlist.objects.get()
+        self.client.post(
+            f'/playlists/{playlist.id}/add-song/',
+            {'song_id': self.song.id},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        response = self.client.post(
+            f'/playlists/{playlist.id}/remove-song/',
+            {'song_id': self.song.id},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(response.json()['song_count'], 0)
+        self.assertEqual(playlist.song_count, 0)
+
+    def test_my_playlists_endpoint_reports_whether_song_is_included(self):
+        self.create_playlist(self.client)
+        playlist = Playlist.objects.get()
+        self.client.post(
+            f'/playlists/{playlist.id}/add-song/',
+            {'song_id': self.song.id},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        payload = self.client.get('/playlists/mine/', {'song_id': self.song.id}).json()
+        self.assertEqual(len(payload['playlists']), 1)
+        self.assertTrue(payload['playlists'][0]['contains_song'])

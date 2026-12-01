@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load i18n %}
 {% block content %}
     {% if request.GET.next == "/" %}
     <div class="bg-green-50 border-l-4 border-green-500 text-green-800 p-4 mb-6 rounded-lg shadow-sm flex items-start">
@@ -46,10 +47,16 @@
     <!-- Page Header -->
     <div class="flex items-center justify-between mb-6">
         <h1 class="text-2xl font-bold text-pyc-purple">Songs</h1>
-        <a href="{% url 'add_song' %}" 
-           class="px-4 py-2 bg-pyc-purple text-white rounded hover:bg-opacity-90 transition-colors">
-            <i class="fas fa-plus mr-2"></i>Add Song
-        </a>
+        <div class="flex items-center gap-2">
+            <a href="{% url 'playlist_list' %}"
+               class="inline-flex items-center gap-2 px-4 py-2 rounded border border-pyc-purple/25 text-pyc-purple hover:bg-pyc-purple/5 transition-colors">
+                <i class="fas fa-list-ul"></i>{% trans "Playlists" %}
+            </a>
+            <a href="{% url 'add_song' %}" 
+               class="px-4 py-2 bg-pyc-purple text-white rounded hover:bg-opacity-90 transition-colors">
+                <i class="fas fa-plus mr-2"></i>{% trans "Add Song" %}
+            </a>
+        </div>
     </div>
 
     <!-- Search Bar -->
@@ -64,7 +71,7 @@
         <div class="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
             <p id="search-results-count" class="text-sm text-gray-500 hidden"></p>
             <button type="button"
-                    onclick="openSongRequestModal()"
+                    onclick="openSongRequestModal(null, 'search_bar')"
                     class="ml-auto inline-flex items-center gap-1.5 text-sm font-medium text-pyc-text/60 transition-colors hover:text-pyc-purple">
                 <i class="fas fa-plus-circle text-xs" aria-hidden="true"></i>
                 Can't find a song? Request it
@@ -86,6 +93,12 @@
                     <p class="text-sm text-pyc-text/70">{{ song.description|truncatewords:20 }}</p>
                 </div>
                 <div class="flex gap-2 flex-shrink-0">
+                    <button type="button"
+                            onclick="openAddToPlaylist({{ song.id }}, '{{ song.title|escapejs }}', 'song_list')"
+                            class="px-3 py-2 bg-pyc-purple/10 text-pyc-purple rounded hover:bg-pyc-purple hover:text-white transition-colors text-sm"
+                            title="{% trans 'Add to playlist' %}">
+                        <i class="fas fa-list-ul" aria-hidden="true"></i><span class="sr-only">{% trans "Add to playlist" %}</span>
+                    </button>
                     <a href="{% url 'song_detail' song.slug %}" 
                        class="px-4 py-2 bg-pyc-purple text-white rounded hover:bg-opacity-90 transition-colors text-sm">
                         View
@@ -187,7 +200,7 @@
             if (noResultsRequest) {
                 noResultsRequest.addEventListener('click', function() {
                     if (typeof openSongRequestModal === 'function') {
-                        openSongRequestModal(searchInput.value.trim());
+                        openSongRequestModal(searchInput.value.trim(), 'no_results');
                     }
                 });
             }
@@ -267,5 +280,26 @@
                 resultsCount.classList.remove('hidden');
             });
         });
+    </script>
+    <script>
+    // Search analytics: what people look for, and what the library is missing.
+    (function () {
+        const input = document.getElementById('search-input');
+        if (!input) return;
+        let timer = null;
+
+        input.addEventListener('input', function () {
+            clearTimeout(timer);
+            const term = input.value.trim();
+            if (term.length < 2) return;
+
+            timer = setTimeout(function () {
+                const items = Array.from(document.querySelectorAll('.song-item'));
+                const count = items.filter(function (item) { return item.style.display !== 'none'; }).length;
+                if (window.pycTrackSearch) window.pycTrackSearch(term, count);
+                if (count === 0 && window.pycTrack) window.pycTrack('Search', 'No result', term);
+            }, 900);
+        });
+    }());
     </script>
 {% endblock %}

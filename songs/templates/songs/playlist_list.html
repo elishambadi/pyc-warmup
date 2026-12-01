@@ -1,0 +1,150 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans "Playlists" %} | PYC WarmUp{% endblock %}
+{% block description %}{% trans "Build a rehearsal setlist, share one link, and practise together." %}{% endblock %}
+
+{% block content %}
+<div class="max-w-5xl mx-auto">
+
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 mb-8">
+        <div>
+            <span class="inline-block px-4 py-1.5 rounded-full bg-pyc-purple/10 text-pyc-purple text-xs font-bold tracking-wider uppercase mb-3">
+                {% trans "Rehearsal setlists" %}
+            </span>
+            <h1 class="text-3xl font-bold text-pyc-text">{% trans "Playlists" %}</h1>
+            <p class="text-pyc-text/60 mt-2 max-w-xl">
+                {% trans "Collect the songs you are working on, then share one link with your section. No account needed." %}
+            </p>
+        </div>
+        <button type="button" id="toggle-create-playlist"
+                class="inline-flex shrink-0 items-center justify-center gap-2 px-5 py-3 bg-pyc-purple text-white rounded-xl font-semibold hover:bg-pyc-orange transition-colors">
+            <i class="fas fa-plus" aria-hidden="true"></i>{% trans "New playlist" %}
+        </button>
+    </div>
+
+    <!-- Create form -->
+    <div id="create-playlist-panel" class="hidden mb-8 rounded-2xl border border-pyc-purple/15 bg-white p-6 shadow-sm">
+        <form action="{% url 'playlist_create' %}" method="post" class="space-y-4">
+            {% csrf_token %}
+            <div>
+                <label for="create-playlist-name" class="mb-1.5 block text-sm font-semibold text-pyc-text">{% trans "Name" %}</label>
+                <input id="create-playlist-name" name="name" type="text" maxlength="255" required
+                       placeholder="{% trans 'e.g. Sunday rehearsal' %}"
+                       class="w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-sm outline-none transition focus:border-transparent focus:ring-2 focus:ring-pyc-purple">
+            </div>
+            <div>
+                <label for="create-playlist-description" class="mb-1.5 block text-sm font-semibold text-pyc-text">
+                    {% trans "Notes" %} <span class="font-normal text-pyc-text/50">({% trans "optional" %})</span>
+                </label>
+                <textarea id="create-playlist-description" name="description" rows="2" maxlength="2000"
+                          placeholder="{% trans 'Which service, which sections, anything the choir should know' %}"
+                          class="w-full resize-none rounded-lg border border-gray-300 px-3.5 py-2.5 text-sm outline-none transition focus:border-transparent focus:ring-2 focus:ring-pyc-purple"></textarea>
+            </div>
+            <div class="flex items-center justify-end gap-3">
+                <button type="button" id="cancel-create-playlist"
+                        class="rounded-lg bg-gray-100 px-4 py-2 text-sm font-medium text-pyc-text hover:bg-gray-200 transition-colors">
+                    {% trans "Cancel" %}
+                </button>
+                <button type="submit"
+                        class="inline-flex items-center gap-2 rounded-lg bg-pyc-purple px-5 py-2 text-sm font-semibold text-white hover:bg-pyc-orange transition-colors">
+                    <i class="fas fa-check" aria-hidden="true"></i>{% trans "Create playlist" %}
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <!-- Your playlists -->
+    <section class="mb-10">
+        <h2 class="mb-4 text-xl font-bold text-pyc-text">{% trans "Your playlists" %}</h2>
+
+        {% if my_playlists %}
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {% for playlist in my_playlists %}
+            <a href="{{ playlist.get_absolute_url }}"
+               class="group flex flex-col rounded-2xl border border-gray-100 bg-white p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-pyc-purple/30 hover:shadow-md">
+                <div class="flex items-start justify-between gap-3">
+                    <h3 class="font-bold text-pyc-text group-hover:text-pyc-purple transition-colors">{{ playlist.name }}</h3>
+                    <span class="shrink-0 rounded-full bg-pyc-purple/10 px-2.5 py-0.5 text-xs font-semibold text-pyc-purple">
+                        {{ playlist.item_count }} {% trans "songs" %}
+                    </span>
+                </div>
+                {% if playlist.description %}
+                <p class="mt-1 line-clamp-2 text-sm text-pyc-text/60">{{ playlist.description|truncatewords:18 }}</p>
+                {% else %}
+                <p class="mt-1 text-sm text-pyc-text/40">{% trans "No notes yet" %}</p>
+                {% endif %}
+                <p class="mt-auto pt-4 text-xs text-pyc-text/45">
+                    {% if not playlist.is_public %}<i class="fas fa-lock mr-1" aria-hidden="true"></i>{% trans "Private" %} · {% endif %}
+                    {% trans "Updated" %} {{ playlist.updated_at|date:"M j" }}
+                </p>
+            </a>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="rounded-2xl border border-dashed border-pyc-purple/20 bg-pyc-purple/[0.03] px-6 py-10 text-center">
+            <i class="fas fa-list-ul text-4xl text-pyc-purple/30" aria-hidden="true"></i>
+            <p class="mt-3 font-semibold text-pyc-text">{% trans "No playlists on this device yet" %}</p>
+            <p class="mx-auto mt-1 max-w-sm text-sm text-pyc-text/60">
+                {% trans "Start one above, or use “Add to playlist” on any song." %}
+            </p>
+            <a href="{% url 'song_list' %}" class="mt-4 inline-flex items-center gap-2 rounded-lg bg-pyc-purple px-4 py-2 text-sm font-semibold text-white hover:bg-pyc-orange transition-colors">
+                <i class="fas fa-music" aria-hidden="true"></i>{% trans "Browse songs" %}
+            </a>
+        </div>
+        {% endif %}
+    </section>
+
+    <!-- Public playlists -->
+    {% if public_playlists %}
+    <section class="mb-8">
+        <h2 class="mb-4 text-xl font-bold text-pyc-text">{% trans "Shared by the choir" %}</h2>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {% for playlist in public_playlists %}
+            <a href="{{ playlist.get_absolute_url }}"
+               class="group flex flex-col rounded-2xl border border-gray-100 bg-white p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-pyc-orange/30 hover:shadow-md">
+                <div class="flex items-start justify-between gap-3">
+                    <h3 class="font-bold text-pyc-text group-hover:text-pyc-orange transition-colors">{{ playlist.name }}</h3>
+                    <span class="shrink-0 rounded-full bg-pyc-orange/10 px-2.5 py-0.5 text-xs font-semibold text-pyc-orange">
+                        {{ playlist.item_count }} {% trans "songs" %}
+                    </span>
+                </div>
+                {% if playlist.description %}
+                <p class="mt-1 line-clamp-2 text-sm text-pyc-text/60">{{ playlist.description|truncatewords:18 }}</p>
+                {% endif %}
+                <p class="mt-auto pt-4 text-xs text-pyc-text/45">
+                    {% blocktrans with author=playlist.created_by %}By {{ author }}{% endblocktrans %} · {{ playlist.updated_at|date:"M j" }}
+                </p>
+            </a>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+</div>
+
+<script>
+(function () {
+    const toggle = document.getElementById('toggle-create-playlist');
+    const panel = document.getElementById('create-playlist-panel');
+    const cancel = document.getElementById('cancel-create-playlist');
+    const nameInput = document.getElementById('create-playlist-name');
+    if (!toggle || !panel) return;
+
+    function openPanel() {
+        panel.classList.remove('hidden');
+        toggle.classList.add('hidden');
+        if (window.pycTrack) window.pycTrack('Playlist', 'Open create form');
+        if (nameInput) nameInput.focus();
+    }
+
+    toggle.addEventListener('click', openPanel);
+    if (cancel) {
+        cancel.addEventListener('click', function () {
+            panel.classList.add('hidden');
+            toggle.classList.remove('hidden');
+        });
+    }
+}());
+</script>
+{% endblock %}

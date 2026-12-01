@@ -1,0 +1,403 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{{ playlist.name }} — {% trans "playlist" %} | PYC WarmUp{% endblock %}
+{% block description %}{{ playlist.description|default:"A choir rehearsal playlist from PYC WarmUp."|truncatewords:25 }}{% endblock %}
+{% block og_title %}{{ playlist.name }} | PYC WarmUp{% endblock %}
+{% block og_description %}{{ playlist.description|default:"A choir rehearsal playlist from PYC WarmUp."|truncatewords:25 }}{% endblock %}
+{% block twitter_title %}{{ playlist.name }} | PYC WarmUp{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto pb-24">
+
+    <!-- Header -->
+    <div class="mb-8">
+        <a href="{% url 'playlist_list' %}" class="inline-flex items-center gap-1.5 text-sm font-medium text-pyc-text/50 hover:text-pyc-purple transition-colors mb-4">
+            <i class="fas fa-arrow-left text-xs" aria-hidden="true"></i>{% trans "All playlists" %}
+        </a>
+        <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-5">
+            <div class="min-w-0">
+                <span class="inline-block px-3 py-1 rounded-full bg-pyc-purple/10 text-pyc-purple text-xs font-bold tracking-wider uppercase mb-3">
+                    {% trans "Rehearsal playlist" %}
+                </span>
+                <h1 class="text-3xl font-bold text-pyc-purple break-words">{{ playlist.name }}</h1>
+                {% if playlist.description %}
+                <p class="mt-2 max-w-2xl text-pyc-text/70 whitespace-pre-line">{{ playlist.description }}</p>
+                {% endif %}
+                <p class="mt-3 text-sm text-pyc-text/50">
+                    <span id="playlist-song-count">{{ items|length }}</span> {% trans "songs" %} ·
+                    {% blocktrans with author=playlist.created_by %}By {{ author }}{% endblocktrans %} ·
+                    {% trans "Updated" %} {{ playlist.updated_at|date:"M j, Y" }}
+                    {% if can_edit %} · <span id="playlist-visibility-label">{% if playlist.is_public %}{% trans "Public" %}{% else %}{% trans "Private" %}{% endif %}</span>{% endif %}
+                </p>
+            </div>
+            <div class="flex flex-wrap gap-2 shrink-0">
+                <button type="button" id="play-all-btn"
+                        class="inline-flex items-center gap-2 rounded-xl bg-pyc-purple px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-pyc-orange disabled:cursor-not-allowed disabled:opacity-50"
+                        {% if not items %}disabled{% endif %}>
+                    <i class="fas fa-play" aria-hidden="true"></i>{% trans "Play all" %}
+                </button>
+                <button type="button" id="copy-playlist-link"
+                        class="inline-flex items-center gap-2 rounded-xl border border-pyc-purple/25 bg-white px-4 py-3 text-sm font-semibold text-pyc-purple transition-colors hover:border-pyc-purple/50">
+                    <i class="fas fa-link" aria-hidden="true"></i><span id="copy-playlist-label">{% trans "Copy link" %}</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    {% if can_edit %}
+    <!-- Owner controls -->
+    <div class="mb-6 flex flex-wrap items-center gap-2 rounded-xl border border-gray-100 bg-gray-50/70 px-4 py-3">
+        <span class="text-xs font-semibold uppercase tracking-wide text-pyc-text/45">{% trans "Manage" %}</span>
+        <button type="button" id="toggle-visibility-btn"
+                data-public="{{ playlist.is_public|yesno:'1,0' }}"
+                class="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-pyc-text shadow-sm transition-colors hover:text-pyc-purple">
+            <i class="fas {% if playlist.is_public %}fa-lock-open{% else %}fa-lock{% endif %}" aria-hidden="true"></i>
+            <span>{% if playlist.is_public %}{% trans "Make private" %}{% else %}{% trans "Make public" %}{% endif %}</span>
+        </button>
+        <a href="{% url 'song_list' %}"
+           class="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-pyc-text shadow-sm transition-colors hover:text-pyc-purple">
+            <i class="fas fa-plus" aria-hidden="true"></i>{% trans "Add songs" %}
+        </a>
+        <button type="button" id="delete-playlist-btn"
+                class="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-red-600 shadow-sm transition-colors hover:bg-red-50">
+            <i class="fas fa-trash" aria-hidden="true"></i>{% trans "Delete" %}
+        </button>
+    </div>
+    {% endif %}
+
+    {% if items %}
+    <ol id="playlist-items" class="space-y-3">
+        {% for item in items %}
+        <li class="playlist-item group rounded-2xl border border-gray-100 bg-white p-4 shadow-sm transition-shadow hover:shadow-md"
+            data-song-id="{{ item.song.id }}">
+            <div class="flex items-start gap-4">
+                <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-pyc-purple/10 text-sm font-bold text-pyc-purple">
+                    {{ forloop.counter }}
+                </span>
+                <div class="min-w-0 flex-1">
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <a href="{{ item.song.get_absolute_url }}"
+                           class="font-semibold text-pyc-text transition-colors hover:text-pyc-purple">
+                            {{ item.song.title }}
+                        </a>
+                        {% if item.song.primary_composer_name %}
+                        <span class="text-xs text-pyc-text/50">{{ item.song.primary_composer_name }}</span>
+                        {% endif %}
+                    </div>
+
+                    {% if item.song.mp3_files.all %}
+                    <div class="mt-2.5 flex flex-wrap gap-1.5">
+                        {% for mp3 in item.song.mp3_files.all %}
+                        <button type="button"
+                                class="playlist-track inline-flex items-center gap-1.5 rounded-full border border-gray-200 px-3 py-1 text-xs font-medium text-pyc-text/70 transition-colors hover:border-pyc-purple/40 hover:bg-pyc-purple/5 hover:text-pyc-purple"
+                                data-track-url="{{ mp3.file.url }}"
+                                data-track-part="{{ mp3.voice_part }}"
+                                data-track-title="{{ item.song.title|escapejs }}"
+                                {% if forloop.first %}data-primary="1"{% endif %}>
+                            <i class="fas fa-play text-[10px]" aria-hidden="true"></i>{{ mp3.voice_part }}
+                        </button>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <p class="mt-2 text-xs text-pyc-text/40">
+                        <i class="fas fa-microphone-slash mr-1" aria-hidden="true"></i>{% trans "No audio yet" %}
+                    </p>
+                    {% endif %}
+                </div>
+
+                <div class="flex shrink-0 items-center gap-1">
+                    <a href="{{ item.song.get_absolute_url }}"
+                       class="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-pyc-purple transition-colors hover:bg-pyc-purple/10"
+                       title="{% trans 'Open lyrics and parts' %}">
+                        <i class="fas fa-align-left" aria-hidden="true"></i>
+                    </a>
+                    {% if can_edit %}
+                    <button type="button" class="move-item-btn rounded-lg px-2 py-1.5 text-xs text-pyc-text/40 transition-colors hover:bg-gray-100 hover:text-pyc-purple"
+                            data-direction="up" title="{% trans 'Move up' %}" aria-label="{% trans 'Move up' %}">
+                        <i class="fas fa-chevron-up" aria-hidden="true"></i>
+                    </button>
+                    <button type="button" class="move-item-btn rounded-lg px-2 py-1.5 text-xs text-pyc-text/40 transition-colors hover:bg-gray-100 hover:text-pyc-purple"
+                            data-direction="down" title="{% trans 'Move down' %}" aria-label="{% trans 'Move down' %}">
+                        <i class="fas fa-chevron-down" aria-hidden="true"></i>
+                    </button>
+                    <button type="button" class="remove-item-btn rounded-lg px-2 py-1.5 text-xs text-pyc-text/40 transition-colors hover:bg-red-50 hover:text-red-600"
+                            title="{% trans 'Remove from playlist' %}" aria-label="{% trans 'Remove from playlist' %}">
+                        <i class="fas fa-times" aria-hidden="true"></i>
+                    </button>
+                    {% endif %}
+                </div>
+            </div>
+        </li>
+        {% endfor %}
+    </ol>
+    {% else %}
+    <div class="rounded-2xl border border-dashed border-pyc-purple/20 bg-pyc-purple/[0.03] px-6 py-12 text-center">
+        <i class="fas fa-list-ul text-4xl text-pyc-purple/30" aria-hidden="true"></i>
+        <h2 class="mt-3 font-semibold text-pyc-text">{% trans "This playlist is empty" %}</h2>
+        <p class="mx-auto mt-1 max-w-sm text-sm text-pyc-text/60">
+            {% trans "Add songs from the library, or use “Add to playlist” on any song page." %}
+        </p>
+        <a href="{% url 'song_list' %}" class="mt-4 inline-flex items-center gap-2 rounded-lg bg-pyc-purple px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-pyc-orange">
+            <i class="fas fa-music" aria-hidden="true"></i>{% trans "Browse songs" %}
+        </a>
+    </div>
+    {% endif %}
+</div>
+
+<!-- Playlist player -->
+<div id="playlist-player" class="fixed bottom-0 left-0 right-0 z-50 hidden border-t-2 border-pyc-orange/50 py-2 shadow-2xl md:py-3"
+     style="background-color: #4B3FA0E6; backdrop-filter: blur(10px);">
+    <div class="container mx-auto flex items-center gap-2 px-2 sm:px-4 md:gap-4">
+        <div class="min-w-0 flex-1">
+            <p id="playlist-now-title" class="truncate text-sm font-semibold text-white md:text-base">—</p>
+            <p id="playlist-now-part" class="truncate text-xs text-white/70"></p>
+        </div>
+
+        <div class="flex items-center gap-2 md:gap-3">
+            <button type="button" id="playlist-prev" class="rounded-full border border-white/20 p-1.5 text-white/75 transition-colors hover:border-white hover:text-white" aria-label="{% trans 'Previous' %}">
+                <i class="fas fa-backward-step text-sm" aria-hidden="true"></i>
+            </button>
+            <button type="button" id="playlist-toggle" class="flex h-10 w-10 items-center justify-center rounded-full bg-pyc-orange text-white shadow-lg transition-transform hover:scale-105" aria-label="{% trans 'Play or pause' %}">
+                <i class="fas fa-play text-sm" aria-hidden="true"></i>
+            </button>
+            <button type="button" id="playlist-next" class="rounded-full border border-white/20 p-1.5 text-white/75 transition-colors hover:border-white hover:text-white" aria-label="{% trans 'Next' %}">
+                <i class="fas fa-forward-step text-sm" aria-hidden="true"></i>
+            </button>
+        </div>
+
+        <div class="hidden items-center gap-2 md:flex md:max-w-sm md:flex-1">
+            <input id="playlist-seek" type="range" min="0" max="100" value="0"
+                   class="h-1 w-full cursor-pointer appearance-none rounded-lg bg-pyc-orange/30"
+                   aria-label="{% trans 'Seek' %}">
+            <span class="whitespace-nowrap text-xs text-white"><span id="playlist-current-time">0:00</span> / <span id="playlist-duration">0:00</span></span>
+        </div>
+
+        <audio id="playlist-audio" preload="metadata"></audio>
+    </div>
+</div>
+
+<script>
+(function () {
+    const audio = document.getElementById('playlist-audio');
+    const bar = document.getElementById('playlist-player');
+    const nowTitle = document.getElementById('playlist-now-title');
+    const nowPart = document.getElementById('playlist-now-part');
+    const toggleBtn = document.getElementById('playlist-toggle');
+    const prevBtn = document.getElementById('playlist-prev');
+    const nextBtn = document.getElementById('playlist-next');
+    const seek = document.getElementById('playlist-seek');
+    const currentTimeEl = document.getElementById('playlist-current-time');
+    const durationEl = document.getElementById('playlist-duration');
+    const playAllBtn = document.getElementById('play-all-btn');
+    const shareUrl = window.location.origin + '{{ playlist.get_absolute_url|escapejs }}';
+    const playlistName = '{{ playlist.name|escapejs }}';
+
+    let queue = [];
+    let index = -1;
+
+    function csrfToken() {
+        const meta = document.querySelector('meta[name="csrf-token"]');
+        return meta ? meta.getAttribute('content') : '';
+    }
+
+    function post(url, data) {
+        const body = new FormData();
+        Object.keys(data || {}).forEach(function (key) { body.append(key, data[key]); });
+        return fetch(url, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'X-CSRFToken': csrfToken(),
+                'X-Requested-With': 'XMLHttpRequest',
+                'Accept': 'application/json'
+            },
+            body: body
+        }).then(function (response) {
+            return response.json().catch(function () { return {}; }).then(function (payload) {
+                if (!response.ok) throw new Error(payload.error || 'Something went wrong.');
+                return payload;
+            });
+        });
+    }
+
+    function formatTime(seconds) {
+        if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+        const minutes = Math.floor(seconds / 60);
+        const secs = Math.floor(seconds % 60);
+        return minutes + ':' + (secs < 10 ? '0' : '') + secs;
+    }
+
+    function updateToggleIcon() {
+        const icon = toggleBtn ? toggleBtn.querySelector('i') : null;
+        if (!icon) return;
+        icon.classList.toggle('fa-play', audio.paused);
+        icon.classList.toggle('fa-pause', !audio.paused);
+    }
+
+    function showBar() {
+        if (!bar) return;
+        bar.classList.remove('hidden');
+        document.body.classList.add('pb-24', 'pyc-audio-active');
+    }
+
+    function playElement(element, list) {
+        if (!element || !audio) return;
+        queue = list && list.length ? list : Array.from(document.querySelectorAll('.playlist-track'));
+        index = queue.indexOf(element);
+        if (index < 0) return;
+
+        const title = element.dataset.trackTitle || '';
+        const part = element.dataset.trackPart || '';
+        nowTitle.textContent = title;
+        nowPart.textContent = part;
+        audio.src = element.dataset.trackUrl;
+        audio.play().catch(function () {});
+        showBar();
+        if (window.pycTrack) window.pycTrack('Practice', 'Play part', title + ' — ' + part);
+    }
+
+    function step(delta) {
+        if (!queue.length) return;
+        const nextIndex = index + delta;
+        if (nextIndex >= 0 && nextIndex < queue.length) playElement(queue[nextIndex], queue);
+    }
+
+    document.querySelectorAll('.playlist-track').forEach(function (button) {
+        button.addEventListener('click', function () { playElement(button); });
+    });
+
+    if (playAllBtn) {
+        playAllBtn.addEventListener('click', function () {
+            const primary = Array.from(document.querySelectorAll('.playlist-track[data-primary="1"]'));
+            if (!primary.length) return;
+            playElement(primary[0], primary);
+            if (window.pycTrack) window.pycTrack('Playlist', 'Play all', playlistName, primary.length);
+        });
+    }
+
+    if (toggleBtn) {
+        toggleBtn.addEventListener('click', function () {
+            if (audio.paused) audio.play().catch(function () {}); else audio.pause();
+        });
+    }
+    if (prevBtn) prevBtn.addEventListener('click', function () { step(-1); });
+    if (nextBtn) nextBtn.addEventListener('click', function () { step(1); });
+
+    audio.addEventListener('play', updateToggleIcon);
+    audio.addEventListener('pause', updateToggleIcon);
+    audio.addEventListener('ended', function () { step(1); });
+    audio.addEventListener('loadedmetadata', function () {
+        if (durationEl) durationEl.textContent = formatTime(audio.duration);
+    });
+    audio.addEventListener('timeupdate', function () {
+        if (currentTimeEl) currentTimeEl.textContent = formatTime(audio.currentTime);
+        if (seek && Number.isFinite(audio.duration) && audio.duration > 0) {
+            seek.value = (audio.currentTime / audio.duration) * 100;
+        }
+    });
+    if (seek) {
+        seek.addEventListener('input', function () {
+            if (Number.isFinite(audio.duration) && audio.duration > 0) {
+                audio.currentTime = (seek.value / 100) * audio.duration;
+            }
+        });
+    }
+
+    // Share link
+    const copyBtn = document.getElementById('copy-playlist-link');
+    if (copyBtn) {
+        copyBtn.addEventListener('click', function () {
+            const label = document.getElementById('copy-playlist-label');
+            const done = function () {
+                if (label) label.textContent = '{% trans "Copied!" %}';
+                if (window.pycTrack) window.pycTrack('Playlist', 'Copy share link', playlistName);
+                setTimeout(function () { if (label) label.textContent = '{% trans "Copy link" %}'; }, 2000);
+            };
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(shareUrl).then(done).catch(function () { window.prompt('{% trans "Copy this link" %}', shareUrl); });
+            } else {
+                window.prompt('{% trans "Copy this link" %}', shareUrl);
+            }
+        });
+    }
+
+    // Owner controls
+    const itemsList = document.getElementById('playlist-items');
+    if (itemsList) {
+        itemsList.addEventListener('click', function (event) {
+            const row = event.target.closest('.playlist-item');
+            if (!row) return;
+            const songId = row.dataset.songId;
+
+            const moveBtn = event.target.closest('.move-item-btn');
+            if (moveBtn) {
+                moveBtn.disabled = true;
+                post('/playlists/{{ playlist.id }}/move-song/', { song_id: songId, direction: moveBtn.dataset.direction })
+                    .then(function () { window.location.reload(); })
+                    .catch(function () { moveBtn.disabled = false; });
+                return;
+            }
+
+            const removeBtn = event.target.closest('.remove-item-btn');
+            if (removeBtn) {
+                removeBtn.disabled = true;
+                post('/playlists/{{ playlist.id }}/remove-song/', { song_id: songId })
+                    .then(function (payload) {
+                        if (window.pycTrack) window.pycTrack('Playlist', 'Remove song', playlistName);
+                        if (row.contains(document.activeElement) || audio.src.indexOf(row.querySelector('.playlist-track')?.dataset.trackUrl || '~~') !== -1) {
+                            audio.pause();
+                            audio.removeAttribute('src');
+                            bar.classList.add('hidden');
+                        }
+                        row.remove();
+
+                        const countEl = document.getElementById('playlist-song-count');
+                        if (countEl) countEl.textContent = payload.song_count;
+                        if (!document.querySelectorAll('.playlist-item').length) window.location.reload();
+                    })
+                    .catch(function () { removeBtn.disabled = false; });
+            }
+        });
+    }
+
+    const visibilityBtn = document.getElementById('toggle-visibility-btn');
+    if (visibilityBtn) {
+        visibilityBtn.addEventListener('click', function () {
+            const isPublic = visibilityBtn.dataset.public === '1';
+            visibilityBtn.disabled = true;
+            post('/playlists/{{ playlist.id }}/visibility/', { is_public: isPublic ? '0' : '1' })
+                .then(function (payload) {
+                    visibilityBtn.dataset.public = payload.is_public ? '1' : '0';
+                    const icon = visibilityBtn.querySelector('i');
+                    if (icon) {
+                        icon.classList.toggle('fa-lock-open', payload.is_public);
+                        icon.classList.toggle('fa-lock', !payload.is_public);
+                    }
+                    const label = visibilityBtn.querySelector('span');
+                    if (label) label.textContent = payload.is_public ? '{% trans "Make private" %}' : '{% trans "Make public" %}';
+                    const heading = document.getElementById('playlist-visibility-label');
+                    if (heading) heading.textContent = payload.is_public ? '{% trans "Public" %}' : '{% trans "Private" %}';
+                    if (window.pycTrack) window.pycTrack('Playlist', payload.is_public ? 'Make public' : 'Make private', playlistName);
+                })
+                .catch(function () {})
+                .finally(function () { visibilityBtn.disabled = false; });
+        });
+    }
+
+    const deleteBtn = document.getElementById('delete-playlist-btn');
+    if (deleteBtn) {
+        deleteBtn.addEventListener('click', function () {
+            if (!confirm('{% trans "Delete this playlist? Songs stay in the library." %}')) return;
+            deleteBtn.disabled = true;
+            post('/playlists/{{ playlist.id }}/delete/')
+                .then(function () {
+                    if (window.pycTrack) window.pycTrack('Playlist', 'Delete', playlistName);
+                    window.location.href = '{% url "playlist_list" %}';
+                })
+                .catch(function () { deleteBtn.disabled = false; });
+        });
+    }
+}());
+</script>
+{% endblock %}

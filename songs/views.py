@@ -1,10 +1,10 @@
 from urllib import request
 from django.shortcuts import render, redirect, get_object_or_404
-from .models import Song, MP3File, Note, Reference, LyricLine, LyricTimestamp, LyricLineComment, Section, Comment, CommentLike, VoiceNote, VoiceNoteRequest, Composer, SongComposerContribution, ScoreSheet, SongRequest
+from .models import Song, MP3File, Note, Reference, LyricLine, LyricTimestamp, LyricLineComment, Section, Comment, CommentLike, VoiceNote, VoiceNoteRequest, Composer, SongComposerContribution, ScoreSheet, SongRequest, Playlist, PlaylistItem
 from .forms import SongForm, MP3FileForm, NoteForm, ReferenceForm, VoiceNoteForm, VoiceNoteRequestForm, ScoreSheetForm, SongRequestForm
 from .discord import send_song_request
 from .utils import generate_lyric_lines
-from django.http import JsonResponse, HttpResponse
+from django.http import JsonResponse, HttpResponse, Http404
 from django.contrib import messages
 from django.views.decorators.http import require_http_methods
 from django.contrib.auth.decorators import login_required, user_passes_test
@@ -16,7 +16,8 @@ trainer_required = user_passes_test(is_trainer)
 
 from django.utils import timezone
 from django.urls import reverse
-from django.db.models import Count
+from django.db import transaction
+from django.db.models import Count, Q, F, Max
 from blog.models import BlogPost
 
 import json, re, os
@@ -1145,3 +1146,286 @@ def delete_scoresheet(request, scoresheet_id):
     else:
         messages.error(request, "You don't have permission to delete this scoresheet.")
     return redirect('song_detail', slug=song_slug)
+
+# ---------------------------------------------------------------------------
+# Playlists
+#
+# A playlist is a rehearsal setlist that can be shared as a single link.
+# Creating one does not require an account: anonymous creators are remembered
+# in the session so they can add more songs and reorder later on that device.
+# ---------------------------------------------------------------------------
+
+PLAYLIST_SESSION_KEY = 'playlist_ids'
+MAX_SESSION_PLAYLISTS = 50
+
+
+def _session_playlist_ids(request):
+    ids = request.session.get(PLAYLIST_SESSION_KEY, [])
+    return ids if isinstance(ids, list) else []
+
+
+def _remember_playlist(request, playlist):
+    ids = _session_playlist_ids(request)
+    if playlist.id not in ids:
+        ids.append(playlist.id)
+        request.session[PLAYLIST_SESSION_KEY] = ids[-MAX_SESSION_PLAYLISTS:]
+
+
+def _forget_playlist(request, playlist_id):
+    ids = [pid for pid in _session_playlist_ids(request) if pid != playlist_id]
+    request.session[PLAYLIST_SESSION_KEY] = ids
+
+
+def _can_edit_playlist(request, playlist):
+    if request.user.is_authenticated and playlist.owner_id == request.user.id:
+        return True
+    return playlist.id in _session_playlist_ids(request)
+
+
+def _claim_playlist(request, playlist):
+    """Attach a guest-created playlist to the user now that they're signed in."""
+    if (
+        request.user.is_authenticated
+        and playlist.owner_id is None
+        and playlist.id in _session_playlist_ids(request)
+    ):
+        playlist.owner = request.user
+        playlist.save(update_fields=['owner'])
+    return playlist
+
+
+def _editable_playlists(request):
+    playlists = Playlist.objects.annotate(item_count=Count('items'))
+    session_ids = _session_playlist_ids(request)
+    if request.user.is_authenticated:
+        return playlists.filter(Q(owner=request.user) | Q(id__in=session_ids)).distinct()
+    return playlists.filter(id__in=session_ids)
+
+
+def _wants_json(request):
+    return (
+        request.headers.get('x-requested-with') == 'XMLHttpRequest'
+        or 'application/json' in request.headers.get('accept', '')
+    )
+
+
+def _playlist_payload(playlist, song_ids_in=None):
+    return {
+        'id': playlist.id,
+        'name': playlist.name,
+        'slug': playlist.slug,
+        'url': playlist.get_absolute_url(),
+        'song_count': getattr(playlist, 'item_count', None) or playlist.song_count,
+        'contains_song': bool(song_ids_in and playlist.id in song_ids_in),
+        'is_public': playlist.is_public,
+    }
+
+
+def playlist_list(request):
+    mine = list(_editable_playlists(request))
+    mine_ids = [playlist.id for playlist in mine]
+    public = (
+        Playlist.objects
+        .select_related('owner')
+        .annotate(item_count=Count('items'))
+        .filter(is_public=True, item_count__gt=0)
+        .exclude(id__in=mine_ids)
+        .order_by('-updated_at')[:24]
+    )
+    return render(request, 'songs/playlist_list.html', {
+        'my_playlists': mine,
+        'public_playlists': public,
+    })
+
+
+@require_http_methods(["GET"])
+def playlist_mine(request):
+    """JSON list used by the add-to-playlist dialog."""
+    song_id = request.GET.get('song_id')
+    playlists = list(_editable_playlists(request))
+
+    containing = set()
+    if song_id:
+        containing = set(
+            PlaylistItem.objects
+            .filter(playlist__in=playlists, song_id=song_id)
+            .values_list('playlist_id', flat=True)
+        )
+
+    return JsonResponse({
+        'playlists': [_playlist_payload(playlist, containing) for playlist in playlists]
+    })
+
+
+def playlist_detail(request, slug):
+    playlist = get_object_or_404(Playlist, slug=slug)
+    can_edit = _can_edit_playlist(request, playlist)
+
+    if not playlist.is_public and not can_edit:
+        raise Http404
+
+    playlist = _claim_playlist(request, playlist)
+
+    viewed = request.session.get('viewed_playlists', [])
+    if playlist.id not in viewed:
+        Playlist.objects.filter(pk=playlist.id).update(views=F('views') + 1)
+        viewed.append(playlist.id)
+        request.session['viewed_playlists'] = viewed[-100:]
+        playlist.refresh_from_db(fields=['views'])
+
+    items = (
+        playlist.items
+        .select_related('song')
+        .prefetch_related('song__mp3_files', 'song__composer_links__composer')
+    )
+    return render(request, 'songs/playlist_detail.html', {
+        'playlist': playlist,
+        'items': items,
+        'can_edit': can_edit,
+    })
+
+
+@require_http_methods(["POST"])
+def playlist_create(request):
+    name = (request.POST.get('name') or '').strip()
+    description = (request.POST.get('description') or '').strip()
+
+    if not name:
+        if _wants_json(request):
+            return JsonResponse({'success': False, 'error': 'Give the playlist a name.'}, status=400)
+        messages.error(request, 'Give the playlist a name.')
+        return redirect('playlist_list')
+
+    playlist = Playlist.objects.create(
+        name=name[:255],
+        description=description,
+        owner=request.user if request.user.is_authenticated else None,
+    )
+    _remember_playlist(request, playlist)
+
+    song = None
+    song_id = request.POST.get('song_id')
+    if song_id:
+        song = Song.objects.filter(pk=song_id).first()
+        if song:
+            PlaylistItem.objects.create(playlist=playlist, song=song, position=1)
+
+    if _wants_json(request):
+        payload = _playlist_payload(playlist)
+        payload['success'] = True
+        payload['song_count'] = playlist.song_count
+        return JsonResponse(payload)
+
+    messages.success(request, f'Playlist "{playlist.name}" created.')
+    return redirect(playlist.get_absolute_url())
+
+
+def _editable_playlist_or_403(request, playlist_id):
+    playlist = get_object_or_404(Playlist, pk=playlist_id)
+    if not _can_edit_playlist(request, playlist):
+        return playlist, JsonResponse(
+            {'success': False, 'error': 'You can only change playlists you created on this device.'},
+            status=403,
+        )
+    return playlist, None
+
+
+@require_http_methods(["POST"])
+def playlist_add_song(request, playlist_id):
+    playlist, error = _editable_playlist_or_403(request, playlist_id)
+    if error:
+        return error
+
+    song = get_object_or_404(Song, pk=request.POST.get('song_id'))
+    next_position = (playlist.items.aggregate(highest=Max('position'))['highest'] or 0) + 1
+    item, created = PlaylistItem.objects.get_or_create(
+        playlist=playlist, song=song, defaults={'position': next_position}
+    )
+    if created:
+        playlist.save(update_fields=['updated_at'])
+
+    return JsonResponse({
+        'success': True,
+        'created': created,
+        'song_count': playlist.song_count,
+    })
+
+
+@require_http_methods(["POST"])
+def playlist_remove_song(request, playlist_id):
+    playlist, error = _editable_playlist_or_403(request, playlist_id)
+    if error:
+        return error
+
+    deleted, _ = playlist.items.filter(song_id=request.POST.get('song_id')).delete()
+    if deleted:
+        playlist.save(update_fields=['updated_at'])
+
+    return JsonResponse({
+        'success': True,
+        'deleted': bool(deleted),
+        'song_count': playlist.song_count,
+    })
+
+
+@require_http_methods(["POST"])
+def playlist_move_song(request, playlist_id):
+    playlist, error = _editable_playlist_or_403(request, playlist_id)
+    if error:
+        return error
+
+    direction = request.POST.get('direction')
+    if direction not in ('up', 'down'):
+        return JsonResponse({'success': False, 'error': 'Invalid direction.'}, status=400)
+
+    with transaction.atomic():
+        items = list(playlist.items.select_for_update().all())
+        index = next((i for i, item in enumerate(items) if str(item.song_id) == str(request.POST.get('song_id'))), None)
+        if index is None:
+            return JsonResponse({'success': False, 'error': 'Song is not in this playlist.'}, status=404)
+
+        target = index - 1 if direction == 'up' else index + 1
+        if 0 <= target < len(items):
+            # Positions are normally distinct, but make them so before swapping.
+            if len({item.position for item in items}) != len(items):
+                for position, item in enumerate(items):
+                    item.position = position
+                    item.save(update_fields=['position'])
+                items[index].refresh_from_db(fields=['position'])
+                items[target].refresh_from_db(fields=['position'])
+
+            first, second = items[index], items[target]
+            first.position, second.position = second.position, first.position
+            first.save(update_fields=['position'])
+            second.save(update_fields=['position'])
+            playlist.save(update_fields=['updated_at'])
+
+    return JsonResponse({'success': True})
+
+
+@require_http_methods(["POST"])
+def playlist_visibility(request, playlist_id):
+    playlist, error = _editable_playlist_or_403(request, playlist_id)
+    if error:
+        return error
+
+    value = request.POST.get('is_public')
+    playlist.is_public = (not playlist.is_public) if value is None else value in ('1', 'true', 'on')
+    playlist.save(update_fields=['is_public', 'updated_at'])
+
+    return JsonResponse({'success': True, 'is_public': playlist.is_public})
+
+
+@require_http_methods(["POST"])
+def playlist_delete(request, playlist_id):
+    playlist, error = _editable_playlist_or_403(request, playlist_id)
+    if error:
+        return error
+
+    playlist.delete()
+    _forget_playlist(request, playlist_id)
+
+    if _wants_json(request):
+        return JsonResponse({'success': True})
+    messages.success(request, 'Playlist deleted.')
+    return redirect('playlist_list')

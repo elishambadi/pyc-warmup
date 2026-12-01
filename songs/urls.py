@@ -8,6 +8,17 @@ urlpatterns = [
     path('composers/', composer_list, name='composer_list'),
     path('composers/<slug:slug>/', composer_detail, name='composer_detail'),
     path('songs/<slug:slug>/', song_detail, name="song_detail"),
+
+    # Playlists (rehearsal setlists)
+    path('playlists/', views.playlist_list, name='playlist_list'),
+    path('playlists/create/', views.playlist_create, name='playlist_create'),
+    path('playlists/mine/', views.playlist_mine, name='playlist_mine'),
+    path('playlists/<int:playlist_id>/add-song/', views.playlist_add_song, name='playlist_add_song'),
+    path('playlists/<int:playlist_id>/remove-song/', views.playlist_remove_song, name='playlist_remove_song'),
+    path('playlists/<int:playlist_id>/move-song/', views.playlist_move_song, name='playlist_move_song'),
+    path('playlists/<int:playlist_id>/visibility/', views.playlist_visibility, name='playlist_visibility'),
+    path('playlists/<int:playlist_id>/delete/', views.playlist_delete, name='playlist_delete'),
+    path('playlists/<slug:slug>/', views.playlist_detail, name='playlist_detail'),
     path('songs/<slug:song_slug>/scoresheet/', upload_scoresheet, name='upload_scoresheet'),
     path('scoresheet/<int:scoresheet_id>/', scoresheet_detail, name='scoresheet_detail'),
     path('scoresheet/<int:scoresheet_id>/delete/', delete_scoresheet, name='delete_scoresheet'),

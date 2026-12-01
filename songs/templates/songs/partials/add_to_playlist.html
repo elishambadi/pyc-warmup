@@ -1,0 +1,280 @@
+{% load i18n %}
+{% trans "Added" as label_added %}
+{% trans "Add" as label_add %}
+{% trans "songs" as label_songs %}
+{% trans "Loading playlists…" as label_loading %}
+{% trans "Could not load playlists. Please try again." as label_load_error %}
+{% trans "No playlists yet. Name one below to start a setlist." as label_empty %}
+{% trans "Give the playlist a name first." as label_name_required %}
+<!--
+    Add-to-playlist dialog.
+    Playlists can be created without an account, so this stays one step from the
+    song list: pick an existing setlist or name a new one and the song is added.
+-->
+<div id="add-to-playlist-modal"
+     class="fixed inset-0 z-[110] hidden items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+     role="dialog" aria-modal="true" aria-labelledby="add-to-playlist-title">
+    <div class="flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <div class="flex items-start justify-between gap-4 border-b border-gray-100 px-6 py-4">
+            <div class="min-w-0">
+                <h3 id="add-to-playlist-title" class="flex items-center gap-2 text-lg font-bold text-pyc-purple">
+                    <i class="fas fa-list-ul text-pyc-orange" aria-hidden="true"></i>
+                    {% trans "Add to playlist" %}
+                </h3>
+                <p class="mt-0.5 truncate text-xs text-pyc-text/60" id="add-to-playlist-song"></p>
+            </div>
+            <button type="button" id="add-to-playlist-close"
+                    class="text-xl text-gray-400 transition-colors hover:text-gray-600"
+                    aria-label="{% trans 'Close' %}">
+                <i class="fas fa-times" aria-hidden="true"></i>
+            </button>
+        </div>
+
+        <div class="flex-1 overflow-y-auto px-6 py-4">
+            <div id="add-to-playlist-error"
+                 class="mb-3 hidden rounded-lg border-l-4 border-red-500 bg-red-50 px-3 py-2 text-sm text-red-700"
+                 role="alert" aria-live="polite"></div>
+
+            <div id="add-to-playlist-list" class="space-y-2">
+                <p class="py-6 text-center text-sm text-pyc-text/50">
+                    <i class="fas fa-spinner fa-spin mr-2" aria-hidden="true"></i>{% trans "Loading playlists…" %}
+                </p>
+            </div>
+
+            <div class="mt-5 border-t border-gray-100 pt-4">
+                <label for="add-to-playlist-name" class="mb-1.5 block text-sm font-semibold text-pyc-text">
+                    {% trans "New playlist" %}
+                </label>
+                <div class="flex gap-2">
+                    <input id="add-to-playlist-name" type="text" maxlength="255"
+                           placeholder="{% trans 'e.g. Sunday rehearsal' %}"
+                           class="min-w-0 flex-1 rounded-lg border border-gray-300 px-3.5 py-2.5 text-sm outline-none transition focus:border-transparent focus:ring-2 focus:ring-pyc-purple">
+                    <button type="button" id="add-to-playlist-create"
+                            class="inline-flex shrink-0 items-center gap-2 rounded-lg bg-pyc-purple px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-pyc-orange disabled:cursor-not-allowed disabled:opacity-60">
+                        <i class="fas fa-plus" aria-hidden="true"></i>
+                        <span>{% trans "Create" %}</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-3 border-t border-gray-100 px-6 py-4">
+            <a href="{% url 'playlist_list' %}" class="text-sm font-medium text-pyc-purple hover:underline">
+                {% trans "View all playlists" %}
+            </a>
+            <button type="button" id="add-to-playlist-done"
+                    class="rounded-lg bg-gray-100 px-4 py-2 text-sm font-medium text-pyc-text transition-colors hover:bg-gray-200">
+                {% trans "Done" %}
+            </button>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    const modal = document.getElementById('add-to-playlist-modal');
+    if (!modal) return;
+
+    const listEl = document.getElementById('add-to-playlist-list');
+    const songLabel = document.getElementById('add-to-playlist-song');
+    const errorBox = document.getElementById('add-to-playlist-error');
+    const nameInput = document.getElementById('add-to-playlist-name');
+    const createButton = document.getElementById('add-to-playlist-create');
+
+    let currentSongId = null;
+    let currentSongTitle = '';
+
+    const labels = {
+        added: '{{ label_added|escapejs }}',
+        add: '{{ label_add|escapejs }}',
+        songs: '{{ label_songs|escapejs }}',
+        loading: '{{ label_loading|escapejs }}',
+        loadError: '{{ label_load_error|escapejs }}',
+        empty: '{{ label_empty|escapejs }}',
+        nameRequired: '{{ label_name_required|escapejs }}'
+    };
+
+    function csrfToken() {
+        const meta = document.querySelector('meta[name="csrf-token"]');
+        return meta ? meta.getAttribute('content') : '';
+    }
+
+    function escapeHtml(value) {
+        return String(value).replace(/[&<>"']/g, function (char) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char];
+        });
+    }
+
+    function showError(message) {
+        if (!errorBox) return;
+        errorBox.textContent = message;
+        errorBox.classList.remove('hidden');
+    }
+
+    function clearError() {
+        if (!errorBox) return;
+        errorBox.textContent = '';
+        errorBox.classList.add('hidden');
+    }
+
+    function post(url, data) {
+        const body = new FormData();
+        Object.keys(data).forEach(function (key) { body.append(key, data[key]); });
+        return fetch(url, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'X-CSRFToken': csrfToken(),
+                'X-Requested-With': 'XMLHttpRequest',
+                'Accept': 'application/json'
+            },
+            body: body
+        }).then(function (response) {
+            return response.json().catch(function () { return {}; }).then(function (payload) {
+                if (!response.ok) throw new Error(payload.error || 'Something went wrong.');
+                return payload;
+            });
+        });
+    }
+
+    function renderPlaylists(playlists) {
+        if (!listEl) return;
+        if (!playlists.length) {
+            listEl.innerHTML =
+                '<p class="rounded-lg border border-dashed border-pyc-purple/20 bg-pyc-purple/[0.03] px-4 py-6 text-center text-sm text-pyc-text/60">' +
+                labels.empty +
+                '</p>';
+            return;
+        }
+
+        listEl.innerHTML = playlists.map(function (playlist) {
+            return (
+                '<div class="flex items-center gap-3 rounded-xl border border-gray-100 px-3 py-2.5" data-playlist-row="' + playlist.id + '">' +
+                    '<div class="min-w-0 flex-1">' +
+                        '<p class="truncate text-sm font-semibold text-pyc-text">' + escapeHtml(playlist.name) + '</p>' +
+                        '<p class="text-xs text-pyc-text/50"><span data-count>' + playlist.song_count + '</span> ' + labels.songs + '</p>' +
+                    '</div>' +
+                    '<button type="button" data-playlist-toggle="' + playlist.id + '" data-contained="' + (playlist.contains_song ? '1' : '0') + '" data-name="' + escapeHtml(playlist.name) + '"' +
+                        ' class="shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ' +
+                        (playlist.contains_song
+                            ? 'bg-pyc-green/10 text-pyc-green hover:bg-red-50 hover:text-red-600'
+                            : 'bg-pyc-purple/10 text-pyc-purple hover:bg-pyc-purple hover:text-white') + '">' +
+                        (playlist.contains_song ? labels.added : labels.add) +
+                    '</button>' +
+                '</div>'
+            );
+        }).join('');
+    }
+
+    function loadPlaylists(songId) {
+        if (!listEl) return;
+        listEl.innerHTML = '<p class="py-6 text-center text-sm text-pyc-text/50"><i class="fas fa-spinner fa-spin mr-2"></i>' + labels.loading + '</p>';
+        fetch('{% url "playlist_mine" %}' + (songId ? '?song_id=' + encodeURIComponent(songId) : ''), {
+            credentials: 'same-origin',
+            headers: { 'Accept': 'application/json' }
+        })
+            .then(function (response) { return response.json(); })
+            .then(function (payload) { renderPlaylists(payload.playlists || []); })
+            .catch(function () {
+                listEl.innerHTML = '<p class="py-6 text-center text-sm text-red-600">' + labels.loadError + '</p>';
+            });
+    }
+
+    function setToggleState(button, contained, count) {
+        button.dataset.contained = contained ? '1' : '0';
+        button.textContent = contained ? labels.added : labels.add;
+        button.className = 'shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ' +
+            (contained
+                ? 'bg-pyc-green/10 text-pyc-green hover:bg-red-50 hover:text-red-600'
+                : 'bg-pyc-purple/10 text-pyc-purple hover:bg-pyc-purple hover:text-white');
+
+        const row = button.closest('[data-playlist-row]');
+        const countEl = row ? row.querySelector('[data-count]') : null;
+        if (countEl && typeof count !== 'undefined') countEl.textContent = count;
+    }
+
+    window.openAddToPlaylist = function (songId, songTitle, source) {
+        currentSongId = songId;
+        currentSongTitle = songTitle || '';
+        if (songLabel) songLabel.textContent = currentSongTitle ? '“' + currentSongTitle + '”' : '';
+
+        clearError();
+        if (nameInput) nameInput.value = '';
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        document.body.style.overflow = 'hidden';
+
+        if (window.pycTrack) window.pycTrack('Playlist', 'Open add dialog', source || 'song');
+
+        loadPlaylists(songId);
+        setTimeout(function () { if (nameInput) nameInput.focus(); }, 60);
+    };
+
+    function closeModal() {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+        document.body.style.overflow = '';
+    }
+
+    document.getElementById('add-to-playlist-close').addEventListener('click', closeModal);
+    document.getElementById('add-to-playlist-done').addEventListener('click', closeModal);
+
+    modal.addEventListener('click', function (event) {
+        if (event.target === modal) closeModal();
+    });
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && !modal.classList.contains('hidden')) closeModal();
+    });
+
+    // Add or remove the current song from a playlist.
+    listEl.addEventListener('click', function (event) {
+        const button = event.target.closest('[data-playlist-toggle]');
+        if (!button || !currentSongId) return;
+
+        const playlistId = button.dataset.playlistToggle;
+        const contained = button.dataset.contained === '1';
+        const endpoint = contained ? 'remove-song' : 'add-song';
+        const name = button.dataset.name || '';
+
+        button.disabled = true;
+        post('/playlists/' + playlistId + '/' + endpoint + '/', { song_id: currentSongId })
+            .then(function (payload) {
+                setToggleState(button, !contained, payload.song_count);
+                if (window.pycTrack) {
+                    window.pycTrack('Playlist', contained ? 'Remove song' : 'Add song', name);
+                }
+            })
+            .catch(function (error) { showError(error.message); })
+            .finally(function () { button.disabled = false; });
+    });
+
+    // Create a playlist and add the current song to it in one step.
+    createButton.addEventListener('click', function () {
+        const name = (nameInput.value || '').trim();
+        if (!name) {
+            showError(labels.nameRequired);
+            nameInput.focus();
+            return;
+        }
+
+        clearError();
+        createButton.disabled = true;
+        post('{% url "playlist_create" %}', { name: name, song_id: currentSongId || '' })
+            .then(function (payload) {
+                nameInput.value = '';
+                if (window.pycTrack) window.pycTrack('Playlist', 'Create', payload.name);
+                loadPlaylists(currentSongId);
+            })
+            .catch(function (error) { showError(error.message); })
+            .finally(function () { createButton.disabled = false; });
+    });
+
+    nameInput.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            createButton.click();
+        }
+    });
+}());
+</script>

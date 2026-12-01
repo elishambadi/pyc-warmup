@@ -8,6 +8,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token }}">
   <!-- SEO Meta Tags -->
   <title>{% block title %}PYC WarmUp App{% endblock %}</title>
   <meta name="description"
@@ -53,6 +54,11 @@
       display: flex;
       flex-direction: column;
     }
+
+    /* Keep the floating translate button clear of the sticky audio bars. */
+    body.pyc-audio-active #google-translate-wrapper {
+      bottom: 6.5rem !important;
+    }
   </style>
 
   <!-- Matomo -->
@@ -70,6 +76,23 @@
     })();
   </script>
   <!-- End Matomo Code -->
+
+  <!-- Product analytics helpers. Matomo records pageviews on its own; these fire
+       events for the actions worth measuring (practice, search, sharing). -->
+  <script>
+    window.pycTrack = function (category, action, name, value) {
+      if (!window._paq) return;
+      var args = ['trackEvent', category, action];
+      if (name !== undefined && name !== null && name !== '') args.push(String(name));
+      if (value !== undefined && value !== null && value !== '') args.push(value);
+      window._paq.push(args);
+    };
+
+    window.pycTrackSearch = function (term, count) {
+      if (!window._paq || !term) return;
+      window._paq.push(['trackSiteSearch', term, 'songs', count]);
+    };
+  </script>
 </head>
 
 <body class="bg-white text-pyc-text flex flex-col min-h-screen" style="background-image: url('{% block background_image %}{% endblock %}');">
@@ -96,12 +119,14 @@
              class="text-white hover:text-pyc-orange transition-colors">{% trans "About PYC" %}</a>
           <a href="{% url 'song_list' %}" 
              class="text-white hover:text-pyc-orange transition-colors">{% trans "Songs" %}</a>
+          <a href="{% url 'playlist_list' %}" 
+             class="text-white hover:text-pyc-orange transition-colors">{% trans "Playlists" %}</a>
           <a href="{% url 'blog_list' %}"
              class="text-white hover:text-pyc-orange transition-colors">{% trans "Blog" %}</a>
           <a href="{% url 'composer_list' %}"
              class="text-white hover:text-pyc-orange transition-colors">{% trans "Composers" %}</a>
           <a href="{% url 'song_list' %}#request-song"
-             onclick="if (typeof openSongRequestModal === 'function') { openSongRequestModal(); return false; }"
+             onclick="if (typeof openSongRequestModal === 'function') { openSongRequestModal(null, 'nav'); return false; }"
              class="text-white hover:text-pyc-orange transition-colors">{% trans "Request a Song" %}</a>
           <a href="{% url 'add_song' %}" 
              class="text-white hover:text-pyc-orange transition-colors">{% trans "Add Song" %}</a>
@@ -162,12 +187,14 @@
              class="text-white hover:text-pyc-orange transition-colors">{% trans "About PYC" %}</a>
           <a href="{% url 'song_list' %}" 
              class="text-white hover:text-pyc-orange transition-colors">{% trans "Songs" %}</a>
+          <a href="{% url 'playlist_list' %}" 
+             class="text-white hover:text-pyc-orange transition-colors">{% trans "Playlists" %}</a>
           <a href="{% url 'blog_list' %}"
              class="text-white hover:text-pyc-orange transition-colors">{% trans "Blog" %}</a>
           <a href="{% url 'composer_list' %}"
              class="text-white hover:text-pyc-orange transition-colors">{% trans "Composers" %}</a>
           <a href="{% url 'song_list' %}#request-song"
-             onclick="if (typeof openSongRequestModal === 'function') { openSongRequestModal(); return false; }"
+             onclick="if (typeof openSongRequestModal === 'function') { openSongRequestModal(null, 'nav'); return false; }"
              class="text-white hover:text-pyc-orange transition-colors">{% trans "Request a Song" %}</a>
           <a href="{% url 'add_song' %}" 
              class="text-white hover:text-pyc-orange transition-colors">{% trans "Add Song" %}</a>
@@ -380,6 +407,8 @@
     });
   </script>
   <script src="//translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"></script>
+
+  {% include 'songs/partials/add_to_playlist.html' %}
 
 </body>
 

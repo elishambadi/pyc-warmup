@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Song, MP3File, Note, Reference, LyricTimestamp, LyricLine, Section, SongStructure, VoiceNote, VoiceNoteRequest, Composer, SongComposerContribution, ScoreSheet, SongRequest
+from .models import Song, MP3File, Note, Reference, LyricTimestamp, LyricLine, Section, SongStructure, VoiceNote, VoiceNoteRequest, Composer, SongComposerContribution, ScoreSheet, SongRequest, Playlist, PlaylistItem
 from .discord import send_song_request
 from django.contrib.auth.models import Group, User
 
@@ -127,3 +127,30 @@ class SongRequestAdmin(admin.ModelAdmin):
             request,
             f'Sent {sent_count} of {queryset.count()} request(s) to Discord.',
         )
+
+
+class PlaylistItemInline(admin.TabularInline):
+    model = PlaylistItem
+    extra = 1
+    autocomplete_fields = ('song',)
+    ordering = ('position',)
+
+
+@admin.register(Playlist)
+class PlaylistAdmin(admin.ModelAdmin):
+    list_display = ('name', 'owner', 'item_count', 'is_public', 'views', 'updated_at')
+    list_filter = ('is_public', 'created_at')
+    search_fields = ('name', 'description', 'owner__username')
+    readonly_fields = ('slug', 'views', 'created_at', 'updated_at')
+    inlines = [PlaylistItemInline]
+
+    def item_count(self, obj):
+        return obj.items.count()
+    item_count.short_description = 'Songs'
+
+
+@admin.register(PlaylistItem)
+class PlaylistItemAdmin(admin.ModelAdmin):
+    list_display = ('playlist', 'song', 'position', 'added_at')
+    list_filter = ('playlist',)
+    search_fields = ('playlist__name', 'song__title')

@@ -157,7 +157,7 @@
         networkError: '{{ label_network_error|escapejs }}'
     };
 
-    function openSongRequestModal(prefillTitle) {
+    function openSongRequestModal(prefillTitle, source) {
         const modal = document.getElementById('song-request-modal');
         if (!modal) return;
 
@@ -165,6 +165,7 @@
         modal.classList.remove('hidden');
         modal.classList.add('flex');
         document.body.style.overflow = 'hidden';
+        if (window.pycTrack) window.pycTrack('Song request', 'Open', source || 'unknown');
         setTimeout(function () {
             const firstInput = document.getElementById('sr-song-title');
             if (firstInput) {
@@ -287,6 +288,10 @@
                     if (actionsBox) actionsBox.classList.add('hidden');
                     if (successBox) successBox.classList.remove('hidden');
                     if (doneBox) { doneBox.classList.remove('hidden'); doneBox.classList.add('flex'); }
+                    const requestType = form.querySelector('[name="request_type"]');
+                    if (window.pycTrack) {
+                        window.pycTrack('Song request', 'Submit', requestType ? requestType.value : 'both');
+                    }
                     form.reset();
                     return;
                 }
@@ -312,7 +317,7 @@
         // Deep link: /songs/#request-song opens the dialog directly.
         function maybeOpenFromHash() {
             if (window.location.hash === '#request-song') {
-                openSongRequestModal();
+                openSongRequestModal(null, 'deep_link');
             }
         }
 

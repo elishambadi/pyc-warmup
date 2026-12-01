@@ -20,7 +20,7 @@ from django.conf.urls.static import static
 from django.views.generic import TemplateView
 from django.contrib.sitemaps.views import sitemap
 from songs.views import home
-from .sitemaps import SongSitemap, ComposerSitemap, BlogSitemap, StaticSitemap
+from .sitemaps import SongSitemap, ComposerSitemap, BlogSitemap, StaticSitemap, PlaylistSitemap
 import pwa
 
 handler404 = 'songs.views.custom_404'
@@ -28,6 +28,7 @@ handler404 = 'songs.views.custom_404'
 sitemaps = {
     'songs': SongSitemap,
     'composers': ComposerSitemap,
+    'playlists': PlaylistSitemap,
     'blog': BlogSitemap,
     'static': StaticSitemap,
 }

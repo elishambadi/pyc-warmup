@@ -104,6 +104,7 @@
         audioPlayer.play().catch(() => {});
         updatePlayPauseButton();
         audioBar.classList.remove("hidden"); // Show player when track starts
+        document.body.classList.add("pyc-audio-active");
     }
 
     // Function to toggle play/pause
@@ -198,6 +199,10 @@
             }
 
             loadTrack(currentTrackIndex);
+
+            if (window.pycTrack) {
+                window.pycTrack('Practice', 'Play part', '{{ song.title|escapejs }}' + ' — ' + (mp3VoicePart || 'audio'));
+            }
         });
     });
 

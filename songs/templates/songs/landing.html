@@ -85,7 +85,12 @@
 <section class="mb-16">
     <div class="flex items-center justify-between mb-6">
         <h2 class="text-2xl font-bold text-pyc-text">Latest Songs</h2>
-        <a href="{% url 'song_list' %}" class="text-pyc-purple text-sm font-semibold hover:underline">View all <i class="fas fa-arrow-right ml-1"></i></a>
+        <div class="flex items-center gap-4">
+            <a href="{% url 'playlist_list' %}" class="text-pyc-text/60 text-sm font-semibold hover:text-pyc-purple hover:underline">
+                <i class="fas fa-list-ul mr-1"></i>{% trans "Make a playlist" %}
+            </a>
+            <a href="{% url 'song_list' %}" class="text-pyc-purple text-sm font-semibold hover:underline">View all <i class="fas fa-arrow-right ml-1"></i></a>
+        </div>
     </div>
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {% for song in latest_songs|slice:":6" %}

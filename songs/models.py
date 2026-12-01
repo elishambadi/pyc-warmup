@@ -1,3 +1,5 @@
+import uuid
+
 from django.db import models
 from django.contrib.auth.models import User
 from django.utils.text import slugify
@@ -367,3 +369,65 @@ class ScoreSheet(models.Model):
 
     def __str__(self):
         return f"Scoresheet for {self.song.title} ({self.get_file_type_display()})"
+
+class Playlist(models.Model):
+    """A rehearsal setlist: an ordered set of songs that can be shared as one link.
+
+    Playlists can be created without an account so a section leader can build one
+    and forward it immediately. Anonymous creators are remembered in the session;
+    signed-in users own theirs.
+    """
+
+    name = models.CharField(max_length=255)
+    description = models.TextField(blank=True)
+    slug = models.SlugField(max_length=255, unique=True, blank=True)
+    owner = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='playlists'
+    )
+    is_public = models.BooleanField(
+        default=True, help_text="Public playlists can be opened by anyone with the link."
+    )
+    views = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at']
+
+    def __str__(self):
+        return self.name
+
+    def get_absolute_url(self):
+        return reverse('playlist_detail', args=[self.slug])
+
+    @property
+    def song_count(self):
+        return self.items.count()
+
+    @property
+    def created_by(self):
+        return self.owner.username if self.owner else 'A choir member'
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            base = slugify(self.name)[:200] or 'playlist'
+            slug = base
+            while Playlist.objects.filter(slug=slug).exists():
+                slug = f'{base}-{uuid.uuid4().hex[:4]}'
+            self.slug = slug
+        super().save(*args, **kwargs)
+
+
+class PlaylistItem(models.Model):
+    playlist = models.ForeignKey(Playlist, on_delete=models.CASCADE, related_name='items')
+    song = models.ForeignKey(Song, on_delete=models.CASCADE, related_name='playlist_items')
+    position = models.PositiveIntegerField(default=0)
+    added_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['position', 'id']
+        unique_together = ('playlist', 'song')
+
+    def __str__(self):
+        return f"{self.playlist.name} — {self.song.title}"
