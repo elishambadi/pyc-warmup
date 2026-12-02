@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Song, MP3File, Note, Reference, LyricTimestamp, YouTubeTimestamp, LyricLine, Section, SongStructure, VoiceNote, VoiceNoteRequest, Composer, SongComposerContribution, ScoreSheet, SongRequest, Playlist, PlaylistItem
+from .models import Song, MP3File, Note, Reference, LyricTimestamp, YouTubeTimestamp, SongLike, LyricLine, Section, SongStructure, VoiceNote, VoiceNoteRequest, Composer, SongComposerContribution, ScoreSheet, SongRequest, Playlist, PlaylistItem
 from .discord import send_song_request
 from django.contrib.auth.models import Group, User
 
@@ -142,6 +142,14 @@ class PlaylistItemInline(admin.TabularInline):
     extra = 1
     autocomplete_fields = ('song',)
     ordering = ('position',)
+
+
+@admin.register(SongLike)
+class SongLikeAdmin(admin.ModelAdmin):
+    list_display = ('song', 'user', 'device_id', 'created_at')
+    list_filter = ('created_at',)
+    search_fields = ('song__title', 'user__username', 'device_id')
+    readonly_fields = ('created_at',)
 
 
 @admin.register(Playlist)

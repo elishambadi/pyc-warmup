@@ -221,6 +221,22 @@ class YouTubeTimestamp(models.Model):
         return f'{self.song.title} @ {self.timestamp:.2f}s - {self.lyric_line.text[:40]}'
 
 
+class SongLike(models.Model):
+    """One like per song, per signed-in user or per anonymous device."""
+
+    song = models.ForeignKey(Song, on_delete=models.CASCADE, related_name='song_likes')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='song_likes')
+    device_id = models.CharField(max_length=64, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = (('song', 'user'), ('song', 'device_id'))
+
+    def __str__(self):
+        who = self.user.username if self.user else (self.device_id or 'anonymous')
+        return f'{self.song.title} liked by {who}'
+
+
 class LyricLineComment(models.Model):
     lyric_line = models.ForeignKey(LyricLine, on_delete=models.CASCADE, related_name='comments')
     song = models.ForeignKey(Song, on_delete=models.CASCADE, related_name='lyric_line_comments')

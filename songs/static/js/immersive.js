@@ -20,6 +20,11 @@
   var muteIcon = document.getElementById('mute-icon');
   var fsIcon = document.getElementById('fs-icon');
   var fsBtn = document.getElementById('fs-btn');
+  var lyricsEl = document.getElementById('lyrics');
+  var fontValue = document.getElementById('font-value');
+  var likeBtn = document.getElementById('like-btn');
+  var likeStatus = document.getElementById('like-status');
+  var songTitle = stage.dataset.songTitle || document.title;
 
   var reduceMotion = window.matchMedia &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -33,6 +38,10 @@
   var activeIndex = -1;
   var manualScrollUntil = 0;
   var lastPoll = 0;
+
+  function track(action, name, value) {
+    if (window.pycTrack) window.pycTrack('Immersive', action, name, value);
+  }
 
   /* Collect timed lines once. Untimed lines stay readable but never activate. */
   var timed = [];
@@ -131,6 +140,7 @@
       player.pauseVideo();
     } else {
       player.playVideo();
+      track('Play', songTitle);
     }
   }
 
@@ -141,6 +151,7 @@
     if (duration > 0) target = Math.min(duration, target);
     player.seekTo(Math.max(0, target), true);
     curEl.textContent = formatTime(Math.max(0, target));
+    track('Seek', (delta > 0 ? '+' : '') + delta);
   }
 
   function toggleMute() {
@@ -148,9 +159,11 @@
     if (player.isMuted()) {
       player.unMute();
       setIcon(muteIcon, 'i-volume');
+      track('Mute', 'off');
     } else {
       player.mute();
       setIcon(muteIcon, 'i-mute');
+      track('Mute', 'on');
     }
   }
 
@@ -158,10 +171,14 @@
     var doc = document;
     if (doc.fullscreenElement || doc.webkitFullscreenElement) {
       (doc.exitFullscreen || doc.webkitExitFullscreen).call(doc);
+      track('Fullscreen', 'exit');
       return;
     }
     var request = stage.requestFullscreen || stage.webkitRequestFullscreen;
-    if (request) request.call(stage);
+    if (request) {
+      request.call(stage);
+      track('Fullscreen', 'enter');
+    }
   }
 
   function updateFullscreenButton() {
@@ -194,6 +211,7 @@
       started = true;
       shell.classList.remove('is-buffering');
       setPlaying(true);
+      track('Play', songTitle);
       if (idleTimer) {
         window.clearInterval(idleTimer);
         idleTimer = null;
@@ -201,12 +219,14 @@
     } else if (state === 2) {
       shell.classList.remove('is-buffering');
       setPlaying(false);
+      track('Pause', songTitle);
     } else if (state === 3) {
       shell.classList.add('is-buffering');
     } else if (state === 0) {
       shell.classList.remove('is-buffering');
       setPlaying(false);
       setActive(-1);
+      track('Ended', songTitle);
     }
   }
 
@@ -321,6 +341,7 @@
       var ratio = Number(seekEl.value) / 1000;
       if (ready && duration > 0) player.seekTo(ratio * duration, true);
       dragging = false;
+      track('Seek', formatTime(ratio * duration));
     });
   }
 
@@ -334,6 +355,7 @@
       player.seekTo(time, true);
       if (player.getPlayerState() !== 1) player.playVideo();
       started = true;
+      track('Jump to line', el.querySelector('.line-text').textContent.slice(0, 60));
     });
   });
 
@@ -428,6 +450,207 @@
     }
     window.requestAnimationFrame(tick);
   }
+
+  /* ---------------- adjustable split ---------------- */
+
+  var mainEl = document.querySelector('.main');
+  var splitter = document.getElementById('splitter');
+  var SPLIT_KEY = 'pycImmersiveSplit';
+  var SPLITTER_WIDTH = 14;
+  var GRID_GAP = 12;
+  var MIN_VIDEO = 300;
+  var MIN_LYRICS = 320;
+  var splitRatio = 0.58;
+
+  try {
+    var storedSplit = parseFloat(window.localStorage.getItem(SPLIT_KEY));
+    if (Number.isFinite(storedSplit) && storedSplit > 0.25 && storedSplit < 0.85) {
+      splitRatio = storedSplit;
+    }
+  } catch (error) { /* storage can be unavailable */ }
+
+  function splitMetrics() {
+    var style = window.getComputedStyle(mainEl);
+    var padLeft = parseFloat(style.paddingLeft) || 0;
+    var padRight = parseFloat(style.paddingRight) || 0;
+    var contentWidth = mainEl.clientWidth - padLeft - padRight;
+    return {
+      padLeft: padLeft,
+      available: Math.max(0, contentWidth - SPLITTER_WIDTH - GRID_GAP * 2)
+    };
+  }
+
+  function applySplit(ratio) {
+    if (!mainEl || !splitter) return;
+    if (window.innerWidth <= 900) {
+      mainEl.style.gridTemplateColumns = '';
+      return;
+    }
+    var metrics = splitMetrics();
+    if (metrics.available <= 0) return;
+
+    var maxLeft = Math.max(MIN_VIDEO, metrics.available - MIN_LYRICS);
+    var left = Math.round(metrics.available * ratio);
+    left = Math.max(MIN_VIDEO, Math.min(maxLeft, left));
+    splitRatio = left / metrics.available;
+
+    mainEl.style.gridTemplateColumns = left + 'px ' + SPLITTER_WIDTH + 'px minmax(0, 1fr)';
+    splitter.setAttribute('aria-valuenow', String(Math.round(splitRatio * 100)));
+  }
+
+  function saveSplit() {
+    try {
+      window.localStorage.setItem(SPLIT_KEY, splitRatio.toFixed(4));
+    } catch (error) { /* ignore */ }
+  }
+
+  var splitDragging = false;
+
+  function onSplitMove(event) {
+    if (!splitDragging) return;
+    var metrics = splitMetrics();
+    var rect = mainEl.getBoundingClientRect();
+    var contentLeft = rect.left + metrics.padLeft;
+    var ratio = (event.clientX - contentLeft - GRID_GAP - (SPLITTER_WIDTH / 2)) / metrics.available;
+    applySplit(ratio);
+  }
+
+  function onSplitEnd() {
+    if (!splitDragging) return;
+    splitDragging = false;
+    document.body.classList.remove('is-resizing');
+    document.removeEventListener('pointermove', onSplitMove);
+    document.removeEventListener('pointerup', onSplitEnd);
+    document.removeEventListener('pointercancel', onSplitEnd);
+    saveSplit();
+    track('Resize', Math.round(splitRatio * 100));
+  }
+
+  if (splitter) {
+    splitter.addEventListener('pointerdown', function (event) {
+      if (window.innerWidth <= 900) return;
+      event.preventDefault();
+      splitDragging = true;
+      document.body.classList.add('is-resizing');
+      document.addEventListener('pointermove', onSplitMove);
+      document.addEventListener('pointerup', onSplitEnd);
+      document.addEventListener('pointercancel', onSplitEnd);
+    });
+
+    splitter.addEventListener('dblclick', function () {
+      applySplit(0.58);
+      saveSplit();
+      track('Resize', 58);
+    });
+
+    splitter.addEventListener('keydown', function (event) {
+      var step = event.key === 'ArrowLeft' ? -0.02 : (event.key === 'ArrowRight' ? 0.02 : 0);
+      if (step) {
+        event.preventDefault();
+        applySplit(splitRatio + step);
+        saveSplit();
+        track('Resize', Math.round(splitRatio * 100));
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        applySplit(0.58);
+        saveSplit();
+        track('Resize', 58);
+      }
+    });
+  }
+
+  window.addEventListener('resize', function () { applySplit(splitRatio); });
+  applySplit(splitRatio);
+
+  /* ---------------- lyric font size ---------------- */
+
+  var SCALE_KEY = 'pycLyricsScale';
+  var lyricScale = 1;
+
+  try {
+    var storedScale = parseFloat(window.localStorage.getItem(SCALE_KEY));
+    if (Number.isFinite(storedScale) && storedScale >= 0.8 && storedScale <= 1.8) {
+      lyricScale = storedScale;
+    }
+  } catch (error) { /* ignore */ }
+
+  function applyScale(next, trackIt) {
+    lyricScale = Math.min(1.8, Math.max(0.8, Math.round(next * 10) / 10));
+    if (lyricsEl) lyricsEl.style.setProperty('--lyric-scale', String(lyricScale));
+    if (fontValue) fontValue.textContent = Math.round(lyricScale * 100) + '%';
+    try {
+      window.localStorage.setItem(SCALE_KEY, String(lyricScale));
+    } catch (error) { /* ignore */ }
+    if (trackIt) track('Font size', Math.round(lyricScale * 100));
+  }
+
+  var fontDown = document.getElementById('font-down');
+  var fontUp = document.getElementById('font-up');
+  if (fontDown) fontDown.addEventListener('click', function () { applyScale(lyricScale - 0.1, true); });
+  if (fontUp) fontUp.addEventListener('click', function () { applyScale(lyricScale + 0.1, true); });
+  if (fontValue) {
+    fontValue.addEventListener('dblclick', function () { applyScale(1, true); });
+    fontValue.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        applyScale(1, true);
+      }
+    });
+    fontValue.setAttribute('tabindex', '0');
+    fontValue.setAttribute('role', 'button');
+  }
+  applyScale(lyricScale, false);
+
+  /* ---------------- like + next immersion ---------------- */
+
+  function csrfToken() {
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute('content') : '';
+  }
+
+  if (likeBtn) {
+    likeBtn.addEventListener('click', function () {
+      if (likeBtn.disabled || likeBtn.classList.contains('is-liked')) return;
+      likeBtn.disabled = true;
+      if (likeStatus) likeStatus.textContent = '';
+
+      window.fetch(likeBtn.dataset.url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'X-CSRFToken': csrfToken(),
+          'X-Requested-With': 'XMLHttpRequest',
+          'Accept': 'application/json'
+        }
+      }).then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (payload) {
+          if (!response.ok) throw new Error(payload.error || 'Could not save your like.');
+          return payload;
+        });
+      }).then(function (payload) {
+        likeBtn.classList.add('is-liked');
+        var label = document.getElementById('like-label');
+        if (label) label.textContent = 'Liked';
+        var count = document.getElementById('like-count');
+        if (count) count.textContent = payload.likes;
+        if (likeStatus) likeStatus.textContent = 'Thanks — that helps the team.';
+        track('Like', songTitle, 1);
+      }).catch(function (error) {
+        likeBtn.disabled = false;
+        if (likeStatus) likeStatus.textContent = error.message;
+      });
+    });
+  }
+
+  var nextGrid = document.getElementById('next-grid');
+  if (nextGrid) {
+    nextGrid.addEventListener('click', function (event) {
+      var card = event.target.closest('.next-card');
+      if (card) track('Next song', card.dataset.nextSong || '');
+    });
+  }
+
+  track('Open', songTitle);
 
   loadApi();
   window.requestAnimationFrame(tick);

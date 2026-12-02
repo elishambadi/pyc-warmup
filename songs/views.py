@@ -1,6 +1,6 @@
 from urllib import request
 from django.shortcuts import render, redirect, get_object_or_404
-from .models import Song, MP3File, Note, Reference, LyricLine, LyricTimestamp, YouTubeTimestamp, LyricLineComment, Section, Comment, CommentLike, VoiceNote, VoiceNoteRequest, Composer, SongComposerContribution, ScoreSheet, SongRequest, Playlist, PlaylistItem
+from .models import Song, MP3File, Note, Reference, LyricLine, LyricTimestamp, YouTubeTimestamp, SongLike, LyricLineComment, Section, Comment, CommentLike, VoiceNote, VoiceNoteRequest, Composer, SongComposerContribution, ScoreSheet, SongRequest, Playlist, PlaylistItem
 from .youtube import extract_youtube_id
 from .forms import SongForm, MP3FileForm, NoteForm, ReferenceForm, VoiceNoteForm, VoiceNoteRequestForm, ScoreSheetForm, SongRequestForm
 from .discord import send_song_request
@@ -21,7 +21,7 @@ from django.db import transaction
 from django.db.models import Count, Q, F, Max
 from blog.models import BlogPost
 
-import json, math, re, os
+import json, math, re, os, uuid
 import logging
 
 from bs4 import BeautifulSoup
@@ -646,6 +646,57 @@ def _youtube_lyric_lines(song):
     return rows, timings
 
 
+def _suggested_songs(song, limit=3):
+    """Pick the next songs worth opening in immersive mode."""
+    candidates = (
+        Song.objects.exclude(id=song.id)
+        .exclude(title__iexact=song.title)
+        .exclude(youtube_link__isnull=True)
+        .exclude(youtube_link='')
+        .order_by('-created_at')
+    )
+
+    contribution = song.composer_links.select_related('composer').first()
+    primary_composer = contribution.composer if contribution else song.composer_fk
+
+    picked = []
+    seen = {song.id}
+    seen_titles = {song.title.strip().lower()}
+    if primary_composer:
+        related = candidates.filter(composer_links__composer=primary_composer).distinct()
+        for candidate in related:
+            title_key = candidate.title.strip().lower()
+            if (candidate.id in seen or title_key in seen_titles or
+                    not extract_youtube_id(candidate.youtube_link)):
+                continue
+            picked.append(candidate)
+            seen.add(candidate.id)
+            seen_titles.add(title_key)
+            if len(picked) >= limit:
+                return picked
+
+    for candidate in candidates:
+        title_key = candidate.title.strip().lower()
+        if (candidate.id in seen or title_key in seen_titles or
+                not extract_youtube_id(candidate.youtube_link)):
+            continue
+        picked.append(candidate)
+        seen.add(candidate.id)
+        seen_titles.add(title_key)
+        if len(picked) >= limit:
+            break
+    return picked
+
+
+def _song_is_liked(request, song):
+    if request.user.is_authenticated:
+        return SongLike.objects.filter(song=song, user=request.user).exists()
+    device_id = request.COOKIES.get('device_id')
+    if not device_id:
+        return False
+    return SongLike.objects.filter(song=song, device_id=device_id).exists()
+
+
 def song_immersive(request, slug):
     """Cinematic practice screen: YouTube video plus lyrics that follow along."""
     song = get_object_or_404(Song, slug=slug)
@@ -655,14 +706,55 @@ def song_immersive(request, slug):
         return redirect('song_detail', slug=song.slug)
 
     rows, timings = _youtube_lyric_lines(song)
-    return render(request, 'songs/immersive.html', {
+    device_id = request.COOKIES.get('device_id') or str(uuid.uuid4())
+    response = render(request, 'songs/immersive.html', {
         'song': song,
         'video_id': video_id,
         'rows': rows,
         'synced_count': len(timings),
         'total_count': len(rows),
+        'suggested_songs': _suggested_songs(song),
+        'is_liked': _song_is_liked(request, song),
         'is_trainer': is_trainer(request.user),
     })
+    if request.COOKIES.get('device_id') != device_id:
+        response.set_cookie('device_id', device_id, max_age=365 * 24 * 60 * 60)
+    return response
+
+
+@require_http_methods(["POST"])
+def like_song(request, slug):
+    """Like a song once per signed-in user or anonymous device."""
+    song = get_object_or_404(Song, slug=slug)
+
+    device_id = None
+    new_device_id = None
+    if request.user.is_authenticated:
+        like, created = SongLike.objects.get_or_create(
+            song=song, user=request.user, defaults={'device_id': None}
+        )
+    else:
+        device_id = request.COOKIES.get('device_id')
+        if not device_id:
+            device_id = str(uuid.uuid4())
+            new_device_id = device_id
+        like, created = SongLike.objects.get_or_create(
+            song=song, device_id=device_id, defaults={'user': None}
+        )
+
+    if created:
+        Song.objects.filter(pk=song.pk).update(likes=F('likes') + 1)
+    song.refresh_from_db(fields=['likes'])
+
+    response = JsonResponse({
+        'success': True,
+        'liked': True,
+        'created': created,
+        'likes': song.likes,
+    })
+    if new_device_id:
+        response.set_cookie('device_id', new_device_id, max_age=365 * 24 * 60 * 60)
+    return response
 
 
 @trainer_required

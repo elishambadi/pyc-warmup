@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from django.contrib.auth.models import User
 from django.test import Client, SimpleTestCase, TestCase
 
-from .models import LyricLine, Playlist, Song, YouTubeTimestamp
+from .models import LyricLine, Playlist, Song, SongLike, YouTubeTimestamp
 from .musicxml import extract_voicenotes_from_musicxml
 
 
@@ -480,3 +480,75 @@ class ImmersiveEntryPointTests(TestCase):
 
         self.assertContains(response, 'Sync lyrics')
         self.assertContains(response, f'/songs/{self.song.slug}/immersive/sync/')
+
+
+class ImmersiveLikeTests(TestCase):
+    def setUp(self):
+        self.song = Song.objects.create(
+            title='We shall walk in peace',
+            lyrics='<p>Line one</p>',
+            youtube_link='https://www.youtube.com/watch?v=gksBXfEiGw0',
+        )
+        for title, video in (
+            ('Vilindini', '7reR8i2D_2w'),
+            ('He leadeth me', 'kPYplxmxd7k'),
+            ('Great Are You Lord', 'dQw4w9WgXcQ'),
+        ):
+            Song.objects.create(
+                title=title, lyrics='words',
+                youtube_link=f'https://www.youtube.com/watch?v={video}',
+            )
+        self.no_video = Song.objects.create(title='No video yet', lyrics='words')
+
+    def like_url(self, song=None):
+        return f'/songs/{(song or self.song).slug}/like/'
+
+    def test_like_requires_post(self):
+        response = self.client.get(self.like_url())
+
+        self.assertEqual(response.status_code, 405)
+
+    def test_guest_like_is_idempotent_and_sets_a_device_cookie(self):
+        first = self.client.post(self.like_url())
+        self.assertEqual(first.status_code, 200)
+        self.assertTrue(first.json()['created'])
+        self.assertEqual(first.json()['likes'], 1)
+        self.assertIn('device_id', first.cookies)
+
+        second = self.client.post(self.like_url())
+        self.assertFalse(second.json()['created'])
+        self.assertEqual(second.json()['likes'], 1)
+
+        self.assertEqual(SongLike.objects.count(), 1)
+        self.song.refresh_from_db()
+        self.assertEqual(self.song.likes, 1)
+
+    def test_authenticated_like_is_recorded_against_the_user(self):
+        user = User.objects.create_user('liker', 'liker@example.com', 'secret-pass-123')
+        self.client.force_login(user)
+
+        first = self.client.post(self.like_url())
+        second = self.client.post(self.like_url())
+
+        self.assertTrue(first.json()['created'])
+        self.assertFalse(second.json()['created'])
+        self.assertEqual(first.json()['likes'], 1)
+        self.assertEqual(SongLike.objects.get().user, user)
+
+    def test_immersive_page_shows_like_and_three_suggestions(self):
+        response = self.client.get(f'/songs/{self.song.slug}/immersive/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Did you like this??')
+        self.assertContains(response, self.like_url())
+        for song in Song.objects.exclude(id__in=[self.song.id, self.no_video.id]):
+            self.assertContains(response, f'/songs/{song.slug}/immersive/')
+        self.assertNotContains(response, f'/songs/{self.no_video.slug}/immersive/')
+
+    def test_immersive_page_remembers_a_guest_like(self):
+        self.client.post(self.like_url())
+
+        response = self.client.get(f'/songs/{self.song.slug}/immersive/')
+
+        self.assertContains(response, 'is-liked')
+        self.assertContains(response, 'Liked')

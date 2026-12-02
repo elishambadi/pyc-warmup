@@ -7,6 +7,7 @@
 
   var videoId = root.dataset.videoId;
   var saveUrl = root.dataset.saveUrl;
+  var songTitle = root.dataset.songTitle || document.title;
   var total = parseInt(root.dataset.total, 10) || 0;
 
   var rowsEl = document.getElementById('rows');
@@ -41,6 +42,10 @@
   var lastPoll = 0;
   var toastTimer = null;
   var pendingPlay = false;
+
+  function track(action, name, value) {
+    if (window.pycTrack) window.pycTrack('Sync studio', action, name, value);
+  }
 
   /* ---------------- small helpers ---------------- */
 
@@ -208,6 +213,7 @@
     setTime(row, time);
     updateTarget();
     saveTiming(row, time, previous);
+    track('Stamp', songTitle, cursor + 1);
     select(cursor + 1);
   }
 
@@ -405,6 +411,7 @@
       var previous = getTime(row);
       if (previous === null) return;
       clearTime(row);
+      track('Clear line', songTitle, index + 1);
       select(index, false);
       setStatus('saving', 'Saving…');
       request('DELETE', { line_id: Number(row.dataset.lineId) })
@@ -425,6 +432,7 @@
     button.addEventListener('click', function () {
       var shift = parseFloat(button.dataset.shift);
       if (!Number.isFinite(shift) || !rows.length) return;
+      track('Shift', shift);
       setStatus('saving', 'Saving…');
       request('POST', { shift: shift })
         .then(function (payload) {
@@ -459,6 +467,7 @@
     window.clearTimeout(clearTimer);
     clearArmed = false;
     clearAll.textContent = 'Clear all';
+    track('Clear all', songTitle);
     setStatus('saving', 'Saving…');
     request('POST', { clear: true })
       .then(function () {
@@ -530,6 +539,8 @@
 
   var firstUntimed = rows.findIndex(function (row) { return getTime(row) === null; });
   select(firstUntimed > -1 ? firstUntimed : 0, false);
+
+  track('Open', songTitle);
 
   loadApi();
   window.requestAnimationFrame(tick);
