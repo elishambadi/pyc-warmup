@@ -1,5 +1,7 @@
 from django import template
 
+from songs.youtube import extract_youtube_id
+
 register = template.Library()
 
 @register.filter
@@ -14,6 +16,12 @@ def youtube_embed(value):
     if isinstance(value, str) and "watch?v=" in value:
         return value.replace("watch?v=", "embed/")
     return value
+
+@register.filter(name="youtube_id")
+def youtube_id(value):
+    """Return the video id from any common YouTube URL shape."""
+    return extract_youtube_id(value)
+
 
 @register.filter(name="is_admin")
 def is_admin(user):

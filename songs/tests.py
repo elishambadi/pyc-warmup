@@ -1,10 +1,11 @@
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from django.contrib.auth.models import User
-from django.test import Client, TestCase
+from django.test import Client, SimpleTestCase, TestCase
 
-from .models import Playlist, Song
+from .models import LyricLine, Playlist, Song, YouTubeTimestamp
 from .musicxml import extract_voicenotes_from_musicxml
 
 
@@ -258,3 +259,224 @@ class PlaylistTests(TestCase):
         payload = self.client.get('/playlists/mine/', {'song_id': self.song.id}).json()
         self.assertEqual(len(payload['playlists']), 1)
         self.assertTrue(payload['playlists'][0]['contains_song'])
+
+
+class YouTubeIdTests(SimpleTestCase):
+    def test_extracts_common_url_shapes(self):
+        from .youtube import extract_youtube_id
+
+        cases = {
+            'https://www.youtube.com/watch?v=gksBXfEiGw0': 'gksBXfEiGw0',
+            'https://youtu.be/gksBXfEiGw0': 'gksBXfEiGw0',
+            'https://www.youtube.com/embed/gksBXfEiGw0?start=12': 'gksBXfEiGw0',
+            'https://m.youtube.com/watch?v=gksBXfEiGw0&t=30s': 'gksBXfEiGw0',
+            'https://www.youtube.com/shorts/gksBXfEiGw0': 'gksBXfEiGw0',
+            'gksBXfEiGw0': 'gksBXfEiGw0',
+        }
+        for url, expected in cases.items():
+            self.assertEqual(extract_youtube_id(url), expected, url)
+
+    def test_rejects_non_youtube_links(self):
+        from .youtube import extract_youtube_id
+
+        for url in ('', None, 'https://vimeo.com/12345', 'https://youtube.com/', 'not a url'):
+            self.assertEqual(extract_youtube_id(url), '', repr(url))
+
+
+class YouTubeSyncTests(TestCase):
+    def setUp(self):
+        self.trainer = User.objects.create_user(
+            'trainer', 'trainer@example.com', 'secret-pass-123', is_staff=True
+        )
+        self.member = User.objects.create_user(
+            'singer', 'singer@example.com', 'secret-pass-123'
+        )
+        self.song = Song.objects.create(
+            title='We shall walk in peace',
+            lyrics='<p>Line one</p>',
+            youtube_link='https://www.youtube.com/watch?v=gksBXfEiGw0',
+        )
+        self.lines = [
+            LyricLine.objects.create(song=self.song, text=f'Line {index}', order=index)
+            for index in range(3)
+        ]
+
+    def post_timestamp(self, line, timestamp, song=None):
+        return self.client.post(
+            f'/songs/{(song or self.song).slug}/youtube-timestamps/',
+            data=json.dumps({'line_id': line.id, 'timestamp': timestamp}),
+            content_type='application/json',
+        )
+
+    def test_immersive_page_shows_video_and_lyrics(self):
+        response = self.client.get(f'/songs/{self.song.slug}/immersive/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'gksBXfEiGw0')
+        self.assertContains(response, 'Line 0')
+        self.assertContains(response, 'Not timed')
+
+    def test_immersive_page_includes_saved_timings(self):
+        YouTubeTimestamp.objects.create(
+            song=self.song, lyric_line=self.lines[1], timestamp=12.5
+        )
+
+        response = self.client.get(f'/songs/{self.song.slug}/immersive/')
+
+        self.assertContains(response, 'data-time="12.500"')
+        self.assertContains(response, '1/3')
+
+    def test_immersive_redirects_when_song_has_no_video(self):
+        song = Song.objects.create(title='No video', lyrics='words')
+
+        response = self.client.get(f'/songs/{song.slug}/immersive/')
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(f'/songs/{song.slug}/', response['Location'])
+
+    def test_sync_studio_requires_a_trainer(self):
+        url = f'/songs/{self.song.slug}/immersive/sync/'
+
+        self.assertEqual(self.client.get(url).status_code, 302)
+
+        self.client.force_login(self.member)
+        self.assertEqual(self.client.get(url).status_code, 302)
+
+        self.client.force_login(self.trainer)
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Stamp line')
+        self.assertContains(response, 'data-line-id="%s"' % self.lines[0].id)
+
+    def test_trainer_can_create_and_update_a_timestamp(self):
+        self.client.force_login(self.trainer)
+
+        response = self.post_timestamp(self.lines[0], 4.25)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()['created'])
+        timing = YouTubeTimestamp.objects.get()
+        self.assertEqual(timing.timestamp, 4.25)
+
+        response = self.post_timestamp(self.lines[0], 8.5)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()['created'])
+        self.assertEqual(YouTubeTimestamp.objects.get().timestamp, 8.5)
+
+    def test_guest_cannot_save_a_timestamp(self):
+        response = self.post_timestamp(self.lines[0], 4.25)
+
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(YouTubeTimestamp.objects.exists())
+
+    def test_signed_in_member_cannot_save_a_timestamp(self):
+        self.client.force_login(self.member)
+
+        response = self.post_timestamp(self.lines[0], 4.25)
+
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(YouTubeTimestamp.objects.exists())
+
+    def test_timestamp_must_belong_to_the_same_song(self):
+        self.client.force_login(self.trainer)
+        other_song = Song.objects.create(
+            title='Other song', lyrics='words',
+            youtube_link='https://www.youtube.com/watch?v=7reR8i2D_2w',
+        )
+        other_line = LyricLine.objects.create(song=other_song, text='Elsewhere', order=0)
+
+        response = self.post_timestamp(other_line, 1.0)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(YouTubeTimestamp.objects.exists())
+
+    def test_rejects_invalid_timestamps(self):
+        self.client.force_login(self.trainer)
+
+        for value in (-1, 'NaN', 'nope', 10 ** 9):
+            response = self.post_timestamp(self.lines[0], value)
+            self.assertEqual(response.status_code, 400, value)
+
+        self.assertFalse(YouTubeTimestamp.objects.exists())
+
+    def test_delete_removes_a_timestamp(self):
+        self.client.force_login(self.trainer)
+        YouTubeTimestamp.objects.create(song=self.song, lyric_line=self.lines[0], timestamp=3)
+
+        response = self.client.delete(
+            f'/songs/{self.song.slug}/youtube-timestamps/',
+            data=json.dumps({'line_id': self.lines[0].id}),
+            content_type='application/json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(YouTubeTimestamp.objects.exists())
+
+    def test_shift_moves_every_timestamp_and_clamps_at_zero(self):
+        self.client.force_login(self.trainer)
+        YouTubeTimestamp.objects.create(song=self.song, lyric_line=self.lines[0], timestamp=1)
+        YouTubeTimestamp.objects.create(song=self.song, lyric_line=self.lines[1], timestamp=10)
+
+        response = self.client.post(
+            f'/songs/{self.song.slug}/youtube-timestamps/',
+            data=json.dumps({'shift': -2}),
+            content_type='application/json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            list(YouTubeTimestamp.objects.order_by('lyric_line__order').values_list('timestamp', flat=True)),
+            [0.0, 8.0],
+        )
+
+    def test_clear_removes_every_timestamp(self):
+        self.client.force_login(self.trainer)
+        YouTubeTimestamp.objects.create(song=self.song, lyric_line=self.lines[0], timestamp=1)
+
+        response = self.client.post(
+            f'/songs/{self.song.slug}/youtube-timestamps/',
+            data=json.dumps({'clear': True}),
+            content_type='application/json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(YouTubeTimestamp.objects.exists())
+
+    def test_saving_requires_a_youtube_link(self):
+        self.client.force_login(self.trainer)
+        song = Song.objects.create(title='No video', lyrics='words')
+        line = LyricLine.objects.create(song=song, text='A line', order=0)
+
+        response = self.post_timestamp(line, 2.0, song=song)
+
+        self.assertEqual(response.status_code, 400)
+
+
+class ImmersiveEntryPointTests(TestCase):
+    def setUp(self):
+        self.song = Song.objects.create(
+            title='He leadeth me',
+            lyrics='<p>He leadeth me</p>',
+            youtube_link='https://www.youtube.com/watch?v=kPYplxmxd7k',
+        )
+        self.trainer = User.objects.create_user(
+            'trainer2', 'trainer2@example.com', 'secret-pass-123', is_staff=True
+        )
+
+    def test_song_page_links_to_immersive_mode(self):
+        response = self.client.get(f'/songs/{self.song.slug}/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f'/songs/{self.song.slug}/immersive/')
+
+    def test_trainer_sees_sync_link_on_the_song_page(self):
+        self.client.force_login(self.trainer)
+        response = self.client.get(f'/songs/{self.song.slug}/')
+
+        self.assertContains(response, f'/songs/{self.song.slug}/immersive/sync/')
+
+    def test_trainer_sees_sync_button_in_immersive_header(self):
+        self.client.force_login(self.trainer)
+        response = self.client.get(f'/songs/{self.song.slug}/immersive/')
+
+        self.assertContains(response, 'Sync lyrics')
+        self.assertContains(response, f'/songs/{self.song.slug}/immersive/sync/')

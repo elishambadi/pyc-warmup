@@ -1,0 +1,562 @@
+{% load static i18n %}
+<!DOCTYPE html>
+<html lang="{{ LANGUAGE_CODE|default:'en' }}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#07060f">
+  <meta name="description" content="Practise {{ song.title }} in immersive mode: the video plays while the lyrics follow along.">
+  <title>{{ song.title }} · Immersive practice | PYC WarmUp</title>
+  <style>
+    :root {
+      --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --bg: #07060f;
+      --line: rgba(255, 255, 255, .09);
+      --soft: rgba(255, 255, 255, .55);
+      --h1: 262;
+      --h2: 22;
+    }
+
+    @property --h1 { syntax: '<number>'; inherits: true; initial-value: 262; }
+    @property --h2 { syntax: '<number>'; inherits: true; initial-value: 22; }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      height: 100%;
+      margin: 0;
+      background: var(--bg);
+      color: rgba(255, 255, 255, .92);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+      overflow: hidden;
+    }
+
+    button { font: inherit; color: inherit; }
+
+    :focus-visible {
+      outline: 2px solid hsl(var(--h1) 95% 72%);
+      outline-offset: 3px;
+    }
+
+    .stage {
+      position: relative;
+      isolation: isolate;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      transition: --h1 1.4s ease, --h2 1.4s ease;
+      overflow: hidden;
+    }
+
+    /* ---------- ambient light ---------- */
+    .ambient { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+    .blob { position: absolute; border-radius: 50%; filter: blur(90px); opacity: .55; will-change: transform; }
+    .blob-a {
+      width: 62vw; height: 62vw; left: -14vw; top: -24vh;
+      background: radial-gradient(circle at 35% 35%, hsl(var(--h1) 92% 58% / .6), transparent 62%);
+      animation: drift-a 32s ease-in-out infinite alternate;
+      transition: background 1.2s ease;
+    }
+    .blob-b {
+      width: 52vw; height: 52vw; right: -16vw; top: 12vh;
+      background: radial-gradient(circle at 55% 45%, hsl(var(--h2) 92% 56% / .42), transparent 64%);
+      animation: drift-b 38s ease-in-out infinite alternate;
+      transition: background 1.2s ease;
+    }
+    .blob-c {
+      width: 46vw; height: 46vw; left: 28vw; bottom: -30vh;
+      background: radial-gradient(circle at 50% 50%, hsl(calc(var(--h1) + 32) 90% 52% / .3), transparent 68%);
+      animation: drift-c 44s ease-in-out infinite alternate;
+      transition: background 1.2s ease;
+    }
+    .grain {
+      position: absolute; inset: -60%; opacity: .05;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      animation: grain 9s steps(6) infinite;
+    }
+    .vignette {
+      position: absolute; inset: 0;
+      background:
+        radial-gradient(ellipse at 50% 40%, transparent 30%, rgba(3, 2, 8, .55) 82%, rgba(3, 2, 8, .88) 100%),
+        linear-gradient(180deg, rgba(7, 6, 15, .65), transparent 22%, transparent 70%, rgba(7, 6, 15, .9));
+    }
+
+    @keyframes drift-a { to { transform: translate3d(9vw, 8vh, 0) scale(1.16); } }
+    @keyframes drift-b { to { transform: translate3d(-8vw, 12vh, 0) scale(1.1); } }
+    @keyframes drift-c { to { transform: translate3d(-6vw, -10vh, 0) scale(1.2); } }
+    @keyframes grain {
+      0% { transform: translate(0, 0); } 20% { transform: translate(-4%, 3%); }
+      40% { transform: translate(3%, -5%); } 60% { transform: translate(-6%, -2%); }
+      80% { transform: translate(5%, 4%); } 100% { transform: translate(0, 0); }
+    }
+
+    /* ---------- chrome ---------- */
+    .topbar {
+      position: relative; z-index: 2;
+      display: flex; align-items: center; gap: 16px;
+      padding: 14px 22px 12px;
+    }
+    .iconbtn {
+      flex: none; width: 38px; height: 38px; border-radius: 12px;
+      display: grid; place-items: center;
+      color: rgba(255, 255, 255, .72);
+      background: rgba(255, 255, 255, .045);
+      border: 1px solid var(--line);
+      cursor: pointer; transition: color .2s, background .2s, transform .2s;
+      text-decoration: none;
+    }
+    .iconbtn:hover { color: #fff; background: rgba(255, 255, 255, .11); }
+    .iconbtn:active { transform: scale(.96); }
+    .iconbtn svg { width: 18px; height: 18px; }
+
+    .heading { min-width: 0; flex: 1; }
+    .eyebrow {
+      margin: 0 0 2px; font-size: .63rem; font-weight: 700;
+      letter-spacing: .22em; text-transform: uppercase;
+      color: hsl(var(--h2) 90% 74%);
+    }
+    .heading h1 {
+      margin: 0; font-size: clamp(1rem, 1.5vw, 1.3rem);
+      font-weight: 650; letter-spacing: -.01em;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .byline { margin: 2px 0 0; font-size: .76rem; color: var(--soft); }
+
+    .actions { display: flex; align-items: center; gap: 9px; flex: none; }
+    .timing-pill {
+      font-size: .7rem; font-weight: 600; letter-spacing: .02em;
+      padding: 7px 11px; border-radius: 999px;
+      color: rgba(255, 255, 255, .55);
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, .03);
+      white-space: nowrap;
+    }
+    .timing-pill.is-synced {
+      color: hsl(var(--h2) 92% 80%);
+      border-color: hsl(var(--h2) 92% 62% / .38);
+      background: hsl(var(--h2) 92% 55% / .12);
+    }
+    .btn-ghost {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 9px 13px; border-radius: 11px;
+      font-size: .78rem; font-weight: 600; text-decoration: none;
+      color: rgba(255, 255, 255, .8);
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, .045);
+      transition: .2s;
+    }
+    .btn-ghost:hover { color: #fff; border-color: hsl(var(--h1) 90% 65% / .5); background: hsl(var(--h1) 90% 55% / .14); }
+    .btn-ghost svg { width: 15px; height: 15px; }
+
+    /* ---------- layout ---------- */
+    .main {
+      position: relative; z-index: 2;
+      flex: 1; min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(330px, 1fr);
+      gap: 22px;
+      padding: 0 22px 18px;
+    }
+
+    .video-col { min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 10px; }
+
+    .video-shell {
+      position: relative; width: 100%;
+      aspect-ratio: 16 / 9; max-height: calc(100dvh - 200px);
+      border-radius: 18px; overflow: hidden;
+      background: #000;
+      box-shadow:
+        0 40px 90px -35px hsl(var(--h1) 92% 50% / .6),
+        0 0 0 1px rgba(255, 255, 255, .08);
+      transition: box-shadow .6s;
+    }
+    .video-shell.is-playing { box-shadow: 0 45px 110px -35px hsl(var(--h1) 92% 52% / .75), 0 0 0 1px rgba(255, 255, 255, .1); }
+    #yt-player, #yt-player iframe, .player-mount {
+      position: absolute; inset: 0; width: 100%; height: 100%; border: 0;
+    }
+    .click-catcher {
+      position: absolute; inset: 0; z-index: 1;
+      background: transparent; border: 0; cursor: pointer;
+    }
+
+    .video-scrim {
+      z-index: 2;
+      position: absolute; inset: 0; pointer-events: none;
+      background: linear-gradient(180deg, rgba(0, 0, 0, .3), transparent 22%, transparent 52%, rgba(0, 0, 0, .78));
+      opacity: .35; transition: opacity .4s;
+    }
+    .video-shell:hover .video-scrim,
+    .video-shell:focus-within .video-scrim,
+    .video-shell.is-paused .video-scrim { opacity: 1; }
+
+    .center { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; pointer-events: none; transition: opacity .35s, visibility .35s; }
+    .center-btn {
+      pointer-events: auto; width: 86px; height: 86px; border-radius: 50%;
+      display: grid; place-items: center; cursor: pointer;
+      color: #fff; border: 1px solid rgba(255, 255, 255, .3);
+      background: hsl(var(--h1) 88% 55% / .34);
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 24px 70px hsl(var(--h1) 92% 50% / .45), inset 0 0 0 1px rgba(255, 255, 255, .08);
+      transition: transform .25s, background .25s;
+    }
+    .center-btn:hover { transform: scale(1.07); background: hsl(var(--h1) 90% 58% / .6); }
+    .center-btn svg { width: 34px; height: 34px; margin-left: 4px; }
+    .video-shell.is-playing .center { opacity: 0; visibility: hidden; }
+    .video-shell.is-playing .center-btn { pointer-events: none; }
+
+    .controls {
+      position: absolute; left: 0; right: 0; bottom: 0; z-index: 4;
+      display: flex; align-items: center; gap: 10px;
+      padding: 22px 14px 14px;
+      background: linear-gradient(180deg, transparent, rgba(5, 4, 12, .9) 45%);
+      opacity: 0; transform: translateY(6px); pointer-events: none;
+      transition: opacity .3s, transform .3s;
+    }
+    .video-shell:hover .controls,
+    .video-shell:focus-within .controls,
+    .video-shell.is-paused .controls,
+    .video-shell.is-buffering .controls {
+      opacity: 1; transform: none; pointer-events: auto;
+    }
+    .ctl {
+      flex: none; width: 34px; height: 34px; border-radius: 10px;
+      display: grid; place-items: center; cursor: pointer;
+      color: rgba(255, 255, 255, .82); background: rgba(255, 255, 255, .07);
+      border: 1px solid rgba(255, 255, 255, .1);
+      transition: .2s;
+    }
+    .ctl:hover { color: #fff; background: rgba(255, 255, 255, .16); }
+    .ctl svg { width: 16px; height: 16px; }
+    .ctl-text { font-size: .66rem; font-weight: 700; letter-spacing: .02em; }
+
+    .time {
+      display: flex; align-items: baseline; gap: 4px;
+      font-family: var(--mono); font-size: .68rem; color: rgba(255, 255, 255, .7);
+      white-space: nowrap;
+    }
+    .time .sep { opacity: .4; }
+
+    .seek {
+      -webkit-appearance: none; appearance: none;
+      flex: 1; min-width: 60px; height: 5px; border-radius: 999px;
+      background: linear-gradient(90deg, hsl(var(--h1) 95% 66%) var(--progress, 0%), rgba(255, 255, 255, .2) var(--progress, 0%));
+      cursor: pointer;
+    }
+    .seek::-webkit-slider-thumb {
+      -webkit-appearance: none; width: 13px; height: 13px; border-radius: 50%;
+      background: #fff; box-shadow: 0 0 0 4px hsl(var(--h1) 95% 66% / .22);
+    }
+    .seek::-moz-range-thumb {
+      width: 13px; height: 13px; border: 0; border-radius: 50%;
+      background: #fff; box-shadow: 0 0 0 4px hsl(var(--h1) 95% 66% / .22);
+    }
+
+    .spinner {
+      position: absolute; top: 50%; left: 50%; width: 34px; height: 34px;
+      margin: -17px 0 0 -17px; border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, .2);
+      border-top-color: #fff;
+      animation: spin .8s linear infinite;
+      display: none;
+    }
+    .video-shell.is-buffering .spinner { display: block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .underbar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 0 4px;
+      font-size: .7rem; color: rgba(255, 255, 255, .38);
+    }
+    .hint kbd {
+      font-family: var(--mono); font-size: .64rem;
+      padding: 1px 5px; border-radius: 4px;
+      border: 1px solid rgba(255, 255, 255, .14);
+      background: rgba(255, 255, 255, .05);
+      color: rgba(255, 255, 255, .6);
+    }
+    .underbar a { color: hsl(var(--h2) 90% 74%); text-decoration: none; font-weight: 600; }
+    .underbar a:hover { text-decoration: underline; }
+
+    /* ---------- lyrics ---------- */
+    .lyrics-col {
+      position: relative; min-width: 0; min-height: 0;
+      display: flex; flex-direction: column;
+      padding: 6px 2px 4px 6px;
+    }
+    .lyrics-col::before {
+      content: ''; position: absolute; left: -11px; top: 4%; bottom: 4%; width: 1px;
+      background: linear-gradient(transparent, rgba(255, 255, 255, .1), transparent);
+    }
+    .lyrics-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 14px 8px 14px; flex: none;
+      font-size: .62rem; font-weight: 700; letter-spacing: .2em;
+      text-transform: uppercase; color: rgba(255, 255, 255, .35);
+    }
+    .live { display: inline-flex; align-items: center; gap: 6px; color: rgba(255, 255, 255, .4); }
+    .live i {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: rgba(255, 255, 255, .3); transition: .3s;
+    }
+    .live.is-on { color: hsl(var(--h2) 92% 76%); }
+    .live.is-on i { background: hsl(var(--h2) 92% 68%); box-shadow: 0 0 12px hsl(var(--h2) 92% 62%); animation: pulse 1.8s ease-in-out infinite; }
+    @keyframes pulse { 50% { opacity: .35; } }
+
+    .lyrics-scroll {
+      flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+      padding: 6px 6px 42vh;
+      scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .16) transparent;
+      scroll-behavior: smooth;
+      -webkit-mask-image: linear-gradient(180deg, transparent, #000 4%, #000 92%, transparent);
+      mask-image: linear-gradient(180deg, transparent, #000 4%, #000 92%, transparent);
+    }
+    .lyrics-scroll::-webkit-scrollbar { width: 6px; }
+    .lyrics-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .14); border-radius: 99px; }
+
+    .lyrics { list-style: none; margin: 0; padding: 0; }
+    .lyrics .section {
+      margin: 26px 14px 8px;
+      font-family: var(--sans); font-size: .63rem; font-weight: 700;
+      letter-spacing: .17em; text-transform: uppercase;
+      color: hsl(var(--h2) 85% 72% / .85);
+    }
+    .lyrics .section em { font-style: normal; text-transform: none; letter-spacing: .01em; color: rgba(255, 255, 255, .38); font-weight: 500; }
+
+    .line {
+      position: relative; display: flex; align-items: baseline; gap: 12px;
+      width: 100%; text-align: left;
+      padding: 9px 14px; border: 0; border-radius: 12px;
+      background: transparent; cursor: pointer;
+      color: rgba(255, 255, 255, .46);
+      font-family: var(--serif); font-size: clamp(1.04rem, 1.35vw, 1.42rem);
+      line-height: 1.7;
+      transition: color .45s, background .45s, transform .45s, text-shadow .45s, opacity .45s;
+    }
+    .line-text { flex: 1; min-width: 0; }
+    .line:hover { color: rgba(255, 255, 255, .68); background: rgba(255, 255, 255, .035); }
+    .line.past { color: rgba(255, 255, 255, .26); }
+    .line.active {
+      color: #fff;
+      background: linear-gradient(90deg, hsl(var(--h1) 92% 62% / .17), rgba(255, 255, 255, .02) 72%);
+      box-shadow: inset 3px 0 0 hsl(var(--h1) 95% 70%);
+      transform: translateX(3px) scale(1.012);
+      transform-origin: left center;
+      text-shadow: 0 0 30px hsl(var(--h1) 95% 70% / .35);
+    }
+    .line.untimed { color: rgba(255, 255, 255, .4); cursor: default; }
+    .line.untimed:hover { background: transparent; color: rgba(255, 255, 255, .46); }
+
+    .line-time {
+      flex: none; font-family: var(--mono); font-size: .6em;
+      color: rgba(255, 255, 255, .24); opacity: 0;
+      transition: opacity .3s, color .3s;
+      transform: translateY(-1px);
+    }
+    .line:hover .line-time, .line.active .line-time { opacity: 1; }
+    .line.active .line-time { color: hsl(var(--h1) 92% 76%); }
+
+    .line-note {
+      margin: -4px 14px 8px; padding-left: 12px;
+      border-left: 2px solid rgba(255, 255, 255, .08);
+      font-size: .74rem; font-style: italic; color: rgba(255, 255, 255, .32);
+    }
+
+    .empty {
+      margin: 18px 14px; padding: 18px;
+      border: 1px dashed rgba(255, 255, 255, .14); border-radius: 14px;
+      font-size: .84rem; color: rgba(255, 255, 255, .45); text-align: center;
+    }
+
+    .fallback {
+      position: absolute; inset: 0; z-index: 5;
+      display: none; place-items: center; padding: 24px; text-align: center;
+      background: radial-gradient(circle at 50% 40%, #171327, #07060f 75%);
+    }
+    .fallback.is-visible { display: grid; }
+    .fallback p { max-width: 30ch; font-size: .9rem; color: rgba(255, 255, 255, .65); line-height: 1.6; }
+    .fallback a { display: inline-block; margin-top: 12px; color: hsl(var(--h2) 90% 74%); font-weight: 600; }
+
+    .noscript-note { margin: 12px 22px; font-size: .85rem; color: rgba(255, 255, 255, .6); }
+    .noscript-note a { color: hsl(var(--h2) 90% 74%); }
+
+    /* ---------- responsive ---------- */
+    @media (max-width: 900px) {
+      .topbar { padding: 10px 14px 8px; gap: 10px; }
+      .eyebrow, .byline, .timing-pill { display: none; }
+      .btn-ghost span { display: none; }
+      .btn-ghost { padding: 9px; }
+      .main {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto minmax(0, 1fr);
+        gap: 12px; padding: 0 12px 10px;
+      }
+      .video-col { justify-content: flex-start; }
+      .video-shell { max-height: 42dvh; border-radius: 14px; }
+      .lyrics-col::before { display: none; }
+      .lyrics-scroll { padding-bottom: 30vh; }
+      .line { font-size: 1.08rem; padding: 8px 10px; }
+      .controls { gap: 6px; padding: 10px; }
+      .ctl { width: 30px; height: 30px; }
+      .seek { min-width: 44px; }
+      .time { font-size: .62rem; }
+      .underbar { display: none; }
+      .center-btn { width: 66px; height: 66px; }
+      .center-btn svg { width: 26px; height: 26px; }
+      .ctl-text { font-size: .58rem; }
+    }
+
+    @media (max-width: 380px) {
+      #mute-btn { display: none; }
+    }
+
+    @media (max-height: 520px) and (min-width: 901px) {
+      .video-shell { max-height: calc(100dvh - 130px); }
+      .underbar { display: none; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+      .lyrics-scroll { scroll-behavior: auto; }
+    }
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
+    <symbol id="i-shrink" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M16 3v3a2 2 0 0 0 2 2h3"/><path d="M8 21v-3a2 2 0 0 0-2-2H3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="m16 9 5 6"/><path d="m21 9-5 6"/></symbol>
+    <symbol id="i-sync" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></symbol>
+  </svg>
+
+  <div class="stage" id="stage"
+       data-video-id="{{ video_id }}"
+       data-sync-url="{% url 'youtube_sync' song.slug %}"
+       data-can-sync="{% if is_trainer %}1{% else %}0{% endif %}">
+
+    <div class="ambient" aria-hidden="true">
+      <span class="blob blob-a"></span>
+      <span class="blob blob-b"></span>
+      <span class="blob blob-c"></span>
+      <span class="grain"></span>
+      <span class="vignette"></span>
+    </div>
+
+    <header class="topbar">
+      <a class="iconbtn" href="{{ song.get_absolute_url }}" aria-label="{% trans 'Back to song' %}">
+        <svg><use href="#i-back"></use></svg>
+      </a>
+      <div class="heading">
+        <p class="eyebrow">{% trans "Immersive practice" %}</p>
+        <h1>{{ song.title }}</h1>
+        {% if song.primary_composer_name %}<p class="byline">{{ song.primary_composer_name }}</p>{% endif %}
+      </div>
+      <div class="actions">
+        <span class="timing-pill{% if synced_count %} is-synced{% endif %}">
+          {% if synced_count %}{{ synced_count }}/{{ total_count }} {% trans "timed" %}{% else %}{% trans "Not timed" %}{% endif %}
+        </span>
+        {% if is_trainer %}
+        <a class="btn-ghost" href="{% url 'youtube_sync' song.slug %}">
+          <svg><use href="#i-sync"></use></svg><span>{% trans "Sync lyrics" %}</span>
+        </a>
+        {% endif %}
+        <button class="iconbtn" type="button" id="fs-btn" aria-label="{% trans 'Fullscreen' %}" aria-pressed="false">
+          <svg id="fs-icon"><use href="#i-expand"></use></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="main">
+      <section class="video-col" aria-label="{% trans 'Video player' %}">
+        <div class="video-shell is-paused" id="video-shell">
+          <div class="player-mount"><div id="yt-player"></div></div>
+          <button class="click-catcher" type="button" id="click-catcher" aria-label="{% trans 'Play or pause' %}"></button>
+          <div class="video-scrim"></div>
+          <div class="spinner" aria-hidden="true"></div>
+
+          <div class="center">
+            <button class="center-btn" type="button" id="center-play" aria-label="{% trans 'Play video' %}">
+              <svg><use href="#i-play"></use></svg>
+            </button>
+          </div>
+
+          <div class="fallback" id="fallback">
+            <p>{% trans "The video could not load. Check your connection or open the song page." %}
+              <a href="{{ song.get_absolute_url }}">{% trans "Back to the song" %}</a>
+            </p>
+          </div>
+
+          <div class="controls">
+            <button class="ctl" type="button" id="play-btn" aria-label="{% trans 'Play or pause' %}">
+              <svg id="play-icon"><use href="#i-play"></use></svg>
+            </button>
+            <button class="ctl" type="button" id="back-btn" aria-label="{% trans 'Back 10 seconds' %}"><span class="ctl-text">-10</span></button>
+            <button class="ctl" type="button" id="fwd-btn" aria-label="{% trans 'Forward 10 seconds' %}"><span class="ctl-text">+10</span></button>
+            <div class="time"><span id="cur">0:00</span><span class="sep">/</span><span id="dur">0:00</span></div>
+            <input class="seek" id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="{% trans 'Seek' %}">
+            <button class="ctl" type="button" id="mute-btn" aria-label="{% trans 'Mute' %}">
+              <svg id="mute-icon"><use href="#i-volume"></use></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="underbar">
+          <p class="hint">
+            <kbd>space</kbd> {% trans "play" %} · <kbd>←</kbd><kbd>→</kbd> {% trans "seek" %} · <kbd>F</kbd> {% trans "fullscreen" %}
+          </p>
+          {% if is_trainer and not synced_count %}
+          <a href="{% url 'youtube_sync' song.slug %}">{% trans "Time these lyrics →" %}</a>
+          {% elif is_trainer %}
+          <a href="{% url 'youtube_sync' song.slug %}">{% trans "Adjust timings →" %}</a>
+          {% endif %}
+        </div>
+      </section>
+
+      <section class="lyrics-col" aria-label="{% trans 'Lyrics' %}">
+        <div class="lyrics-head">
+          <span>{% trans "Lyrics" %}</span>
+          <span class="live" id="live"><i></i>{% trans "Live" %}</span>
+        </div>
+        <div class="lyrics-scroll" id="lyrics-scroll">
+          <ol class="lyrics" id="lyrics">
+            {% for row in rows %}
+              {% if row.starts_section %}
+              <li class="section">
+                {{ row.line.section.name }}{% if row.line.section.instruction %} <em>{{ row.line.section.instruction }}</em>{% endif %}
+              </li>
+              {% endif %}
+              <li>
+                <button type="button"
+                        class="line{% if not row.timed %} untimed{% endif %}"
+                        data-line-id="{{ row.line.id }}"
+                        {% if row.timed %}data-time="{{ row.time|floatformat:3 }}"{% else %}disabled{% endif %}
+                        aria-label="{{ row.line.text|truncatechars:90 }}">
+                  <span class="line-text">{{ row.line.text }}</span>
+                  {% if row.timed %}<span class="line-time">{{ row.time_label }}</span>{% endif %}
+                </button>
+                {% if row.line.instruction %}<p class="line-note">{{ row.line.instruction }}</p>{% endif %}
+              </li>
+            {% empty %}
+              <li class="empty">{% trans "This song has no lyric lines yet." %}</li>
+            {% endfor %}
+          </ol>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <noscript>
+    <p class="noscript-note">{% trans "Immersive mode needs JavaScript." %}
+      <a href="{{ song.get_absolute_url }}">{% trans "Open the song page" %}</a>
+    </p>
+  </noscript>
+
+  <script src="{% static 'js/immersive.js' %}" defer></script>
+</body>
+</html>

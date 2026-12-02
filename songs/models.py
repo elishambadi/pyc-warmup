@@ -187,6 +187,10 @@ class LyricLine(models.Model):
     class Meta:
         ordering = ["order"]
 
+    def __str__(self):
+        return self.text[:60]
+
+
 class LyricTimestamp(models.Model):
     lyric_line = models.ForeignKey(LyricLine, on_delete=models.CASCADE, related_name='timestamps')
     mp3_file = models.ForeignKey(MP3File, on_delete=models.CASCADE, related_name='lyric_timestamps')
@@ -194,6 +198,27 @@ class LyricTimestamp(models.Model):
 
     class Meta:
         unique_together = ('lyric_line', 'mp3_file')
+
+
+class YouTubeTimestamp(models.Model):
+    """Lines the lyrics of a song up with its YouTube video.
+
+    A song has a single YouTube video, so timestamps are keyed on the song
+    rather than on a media file. `timestamp` is the number of seconds into the
+    video at which the lyric line starts being sung.
+    """
+
+    song = models.ForeignKey(Song, on_delete=models.CASCADE, related_name='youtube_timestamps')
+    lyric_line = models.ForeignKey(LyricLine, on_delete=models.CASCADE, related_name='youtube_timestamps')
+    timestamp = models.FloatField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['timestamp', 'lyric_line__order']
+        unique_together = ('song', 'lyric_line')
+
+    def __str__(self):
+        return f'{self.song.title} @ {self.timestamp:.2f}s - {self.lyric_line.text[:40]}'
 
 
 class LyricLineComment(models.Model):

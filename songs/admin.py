@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Song, MP3File, Note, Reference, LyricTimestamp, LyricLine, Section, SongStructure, VoiceNote, VoiceNoteRequest, Composer, SongComposerContribution, ScoreSheet, SongRequest, Playlist, PlaylistItem
+from .models import Song, MP3File, Note, Reference, LyricTimestamp, YouTubeTimestamp, LyricLine, Section, SongStructure, VoiceNote, VoiceNoteRequest, Composer, SongComposerContribution, ScoreSheet, SongRequest, Playlist, PlaylistItem
 from .discord import send_song_request
 from django.contrib.auth.models import Group, User
 
@@ -23,6 +23,14 @@ class LyricInline(admin.TabularInline):
 class LyricTimetampInline(admin.TabularInline):
     model = LyricTimestamp
     extra = 1
+
+
+class YouTubeTimestampInline(admin.TabularInline):
+    model = YouTubeTimestamp
+    extra = 0
+    fields = ('lyric_line', 'timestamp')
+    ordering = ('timestamp',)
+
 
 class SectionInline(admin.TabularInline):
     model = Section
@@ -54,7 +62,7 @@ class SongAdmin(admin.ModelAdmin):
     list_display = ('title', 'composer_fk', 'composer', 'composition_type', 'created_at')
     list_filter = ('composer_fk', 'composition_type')
     search_fields = ('title', 'composer', 'composer_fk__name')
-    inlines = [SongComposerContributionInline, MP3FileInline, NoteInline, ReferenceInline, SectionInline, LyricInline]
+    inlines = [SongComposerContributionInline, MP3FileInline, NoteInline, ReferenceInline, SectionInline, LyricInline, YouTubeTimestampInline]
 
 
 @admin.register(SongComposerContribution)

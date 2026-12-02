@@ -1,6 +1,7 @@
 from urllib import request
 from django.shortcuts import render, redirect, get_object_or_404
-from .models import Song, MP3File, Note, Reference, LyricLine, LyricTimestamp, LyricLineComment, Section, Comment, CommentLike, VoiceNote, VoiceNoteRequest, Composer, SongComposerContribution, ScoreSheet, SongRequest, Playlist, PlaylistItem
+from .models import Song, MP3File, Note, Reference, LyricLine, LyricTimestamp, YouTubeTimestamp, LyricLineComment, Section, Comment, CommentLike, VoiceNote, VoiceNoteRequest, Composer, SongComposerContribution, ScoreSheet, SongRequest, Playlist, PlaylistItem
+from .youtube import extract_youtube_id
 from .forms import SongForm, MP3FileForm, NoteForm, ReferenceForm, VoiceNoteForm, VoiceNoteRequestForm, ScoreSheetForm, SongRequestForm
 from .discord import send_song_request
 from .utils import generate_lyric_lines
@@ -20,7 +21,7 @@ from django.db import transaction
 from django.db.models import Count, Q, F, Max
 from blog.models import BlogPost
 
-import json, re, os
+import json, math, re, os
 import logging
 
 from bs4 import BeautifulSoup
@@ -116,6 +117,8 @@ def song_detail(request, slug):
             composer_links__composer=primary_composer
         ).exclude(id=song.id).distinct()[:4] if primary_composer else Song.objects.exclude(id=song.id).order_by('-created_at')[:4],
         'related_blog_posts': BlogPost.objects.filter(published=True)[:3],
+        'is_trainer': is_trainer(request.user),
+        'youtube_timed_count': YouTubeTimestamp.objects.filter(song=song).count(),
     })
     
     # Set device_id cookie if new
@@ -607,7 +610,168 @@ def delete_lyric(request, lyric_id):
         return JsonResponse({'status': 'success'})
     except LyricLine.DoesNotExist:
         return JsonResponse({'status': 'error', 'message': 'Lyric line not found'}, status=404)
-    
+
+
+# ---------------- Immersive mode / YouTube lyric syncing --------------------
+
+
+def _format_seconds(value):
+    """Format seconds as m:ss for labels in the player screens."""
+    if value is None:
+        return ''
+    total = max(0, int(round(value)))
+    return f'{total // 60}:{total % 60:02d}'
+
+
+def _youtube_lyric_lines(song):
+    """Build the ordered lyric rows used by the immersive and sync screens."""
+    timings = dict(
+        YouTubeTimestamp.objects.filter(song=song).values_list('lyric_line_id', 'timestamp')
+    )
+
+    rows = []
+    previous_section_id = object()
+    for line in song.lyric_lines.select_related('section').all():
+        starts_section = line.section_id is not None and line.section_id != previous_section_id
+        timestamp = timings.get(line.id)
+        rows.append({
+            'line': line,
+            'time': timestamp,
+            'timed': timestamp is not None,
+            'time_label': _format_seconds(timestamp),
+            'starts_section': starts_section,
+        })
+        previous_section_id = line.section_id
+
+    return rows, timings
+
+
+def song_immersive(request, slug):
+    """Cinematic practice screen: YouTube video plus lyrics that follow along."""
+    song = get_object_or_404(Song, slug=slug)
+    video_id = extract_youtube_id(song.youtube_link)
+    if not video_id:
+        messages.info(request, "Add a YouTube link to this song to use immersive mode.")
+        return redirect('song_detail', slug=song.slug)
+
+    rows, timings = _youtube_lyric_lines(song)
+    return render(request, 'songs/immersive.html', {
+        'song': song,
+        'video_id': video_id,
+        'rows': rows,
+        'synced_count': len(timings),
+        'total_count': len(rows),
+        'is_trainer': is_trainer(request.user),
+    })
+
+
+@trainer_required
+def youtube_sync(request, slug):
+    """Studio for timing each lyric line against the song's YouTube video."""
+    song = get_object_or_404(Song, slug=slug)
+    video_id = extract_youtube_id(song.youtube_link)
+    if not video_id:
+        messages.info(request, "Add a YouTube link to this song before syncing lyrics.")
+        return redirect('song_detail', slug=song.slug)
+
+    rows, timings = _youtube_lyric_lines(song)
+    return render(request, 'songs/sync_youtube.html', {
+        'song': song,
+        'video_id': video_id,
+        'rows': rows,
+        'synced_count': len(timings),
+        'total_count': len(rows),
+    })
+
+
+def _youtube_sync_forbidden():
+    return JsonResponse(
+        {'success': False, 'error': 'Only trainers can sync lyrics.'},
+        status=403,
+    )
+
+
+@require_http_methods(["POST", "DELETE"])
+def youtube_timestamps(request, slug):
+    """Create, remove, shift or clear YouTube lyric timings for one song."""
+    song = get_object_or_404(Song, slug=slug)
+    if not is_trainer(request.user):
+        return _youtube_sync_forbidden()
+    if not extract_youtube_id(song.youtube_link):
+        return JsonResponse(
+            {'success': False, 'error': 'This song has no YouTube link yet.'},
+            status=400,
+        )
+
+    try:
+        data = json.loads(request.body or '{}')
+    except (TypeError, ValueError):
+        return JsonResponse({'success': False, 'error': 'Invalid JSON body.'}, status=400)
+    if not isinstance(data, dict):
+        return JsonResponse({'success': False, 'error': 'Invalid JSON body.'}, status=400)
+
+    if request.method == 'DELETE':
+        line_id = data.get('line_id')
+        deleted, _ = YouTubeTimestamp.objects.filter(
+            song=song, lyric_line_id=line_id
+        ).delete()
+        if not deleted:
+            return JsonResponse(
+                {'success': False, 'error': 'No timing saved for that line.'},
+                status=404,
+            )
+        return JsonResponse({'success': True, 'line_id': line_id})
+
+    if data.get('clear'):
+        deleted, _ = YouTubeTimestamp.objects.filter(song=song).delete()
+        return JsonResponse({'success': True, 'cleared': True, 'deleted': deleted})
+
+    if 'shift' in data:
+        try:
+            shift = float(data['shift'])
+        except (TypeError, ValueError):
+            return JsonResponse({'success': False, 'error': 'Invalid shift.'}, status=400)
+        if not math.isfinite(shift) or abs(shift) > 30:
+            return JsonResponse({'success': False, 'error': 'Invalid shift.'}, status=400)
+
+        timings = []
+        for timing in YouTubeTimestamp.objects.filter(song=song):
+            timing.timestamp = max(0.0, timing.timestamp + shift)
+            timing.save(update_fields=['timestamp', 'updated_at'])
+            timings.append({
+                'line_id': timing.lyric_line_id,
+                'timestamp': round(timing.timestamp, 3),
+            })
+        return JsonResponse({'success': True, 'timestamps': timings})
+
+    line_id = data.get('line_id')
+    try:
+        lyric_line = song.lyric_lines.get(id=line_id)
+    except (LyricLine.DoesNotExist, TypeError, ValueError):
+        return JsonResponse(
+            {'success': False, 'error': 'That lyric line is not part of this song.'},
+            status=404,
+        )
+
+    try:
+        timestamp = float(data.get('timestamp'))
+    except (TypeError, ValueError):
+        return JsonResponse({'success': False, 'error': 'Invalid timestamp.'}, status=400)
+    if not math.isfinite(timestamp) or timestamp < 0 or timestamp > 86400:
+        return JsonResponse({'success': False, 'error': 'Invalid timestamp.'}, status=400)
+
+    timing, created = YouTubeTimestamp.objects.update_or_create(
+        song=song,
+        lyric_line=lyric_line,
+        defaults={'timestamp': round(timestamp, 3)},
+    )
+    return JsonResponse({
+        'success': True,
+        'line_id': lyric_line.id,
+        'timestamp': timing.timestamp,
+        'created': created,
+    })
+
 @login_required
 def add_song_comment(request, song_id):
     song = get_object_or_404(Song, pk=song_id)

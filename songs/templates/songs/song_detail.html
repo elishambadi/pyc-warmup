@@ -128,12 +128,18 @@ App.
                             {{ song.get_composition_type_display }}
                         </span>
             {% endif %}
-            <div class="mt-3">
+            <div class="mt-3 flex flex-wrap gap-2">
                 <button type="button"
                         onclick="openAddToPlaylist({{ song.id }}, '{{ song.title|escapejs }}', 'song_detail')"
                         class="inline-flex items-center gap-2 rounded-lg border border-pyc-purple/25 bg-white px-3.5 py-2 text-sm font-semibold text-pyc-purple transition-colors hover:border-pyc-purple/50 hover:bg-pyc-purple/5">
                     <i class="fas fa-list-ul" aria-hidden="true"></i>{% trans "Add to playlist" %}
                 </button>
+                {% if song.youtube_link %}
+                <a href="{% url 'song_immersive' song.slug %}"
+                   class="inline-flex items-center gap-2 rounded-lg bg-pyc-purple px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-pyc-orange">
+                    <i class="fas fa-expand" aria-hidden="true"></i>{% trans "Immersive mode" %}
+                </a>
+                {% endif %}
             </div>
         </div>
         {% if user|is_admin %}
@@ -383,7 +389,9 @@ App.
                         <i class="fab fa-youtube text-red-500 mr-2"></i>
                         {% trans "Video" %}
                     </h2>
-                    <span class="text-xs font-semibold uppercase tracking-wide text-pyc-text/50">{% trans "Watch" %}</span>
+                    <span class="text-xs font-semibold uppercase tracking-wide text-pyc-text/50">
+                        {% if youtube_timed_count %}{{ youtube_timed_count }}/{{ annotated_lines|length }} {% trans "timed" %}{% else %}{% trans "Watch" %}{% endif %}
+                    </span>
                 </div>
                 <div class="relative w-full overflow-hidden rounded-xl" style="padding-bottom: 56.25%;">
                     <iframe src="{{ song.youtube_link|youtube_embed }}" frameborder="0"
@@ -391,6 +399,18 @@ App.
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                         referrerpolicy="strict-origin-when-cross-origin" allowfullscreen>
                     </iframe>
+                </div>
+                <div class="mt-3 flex flex-wrap items-center gap-2">
+                    <a href="{% url 'song_immersive' song.slug %}"
+                       class="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-pyc-purple px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-pyc-orange">
+                        <i class="fas fa-expand" aria-hidden="true"></i>{% trans "Immersive mode" %}
+                    </a>
+                    {% if is_trainer %}
+                    <a href="{% url 'youtube_sync' song.slug %}"
+                       class="inline-flex items-center justify-center gap-2 rounded-lg border border-pyc-purple/25 px-3 py-2 text-sm font-semibold text-pyc-purple transition-colors hover:border-pyc-purple/50 hover:bg-pyc-purple/5">
+                        <i class="fas fa-clock" aria-hidden="true"></i>{% if youtube_timed_count %}{% trans "Retime" %}{% else %}{% trans "Sync lyrics" %}{% endif %}
+                    </a>
+                    {% endif %}
                 </div>
             </section>
             {% endif %}

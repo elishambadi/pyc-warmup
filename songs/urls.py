@@ -1,5 +1,5 @@
 from django.urls import path
-from .views import home, song_detail, save_lyrics, add_song, save_mp3, add_mp3, add_note, add_reference, sync_lyrics, save_timestamp, generate_lrc, delete_timestamp, edit_song, landing, composer_list, composer_detail, upload_scoresheet, scoresheet_detail, delete_scoresheet
+from .views import home, song_detail, save_lyrics, add_song, save_mp3, add_mp3, add_note, add_reference, sync_lyrics, save_timestamp, generate_lrc, delete_timestamp, edit_song, landing, composer_list, composer_detail, upload_scoresheet, scoresheet_detail, delete_scoresheet, song_immersive, youtube_sync, youtube_timestamps
 from . import views
 
 urlpatterns = [
@@ -8,6 +8,11 @@ urlpatterns = [
     path('composers/', composer_list, name='composer_list'),
     path('composers/<slug:slug>/', composer_detail, name='composer_detail'),
     path('songs/<slug:slug>/', song_detail, name="song_detail"),
+
+    # Immersive practice (YouTube + follow-along lyrics) and trainer sync studio
+    path('songs/<slug:slug>/immersive/sync/', youtube_sync, name='youtube_sync'),
+    path('songs/<slug:slug>/immersive/', song_immersive, name='song_immersive'),
+    path('songs/<slug:slug>/youtube-timestamps/', youtube_timestamps, name='youtube_timestamps'),
 
     # Playlists (rehearsal setlists)
     path('playlists/', views.playlist_list, name='playlist_list'),

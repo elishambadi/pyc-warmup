@@ -1,0 +1,376 @@
+{% load static i18n %}
+<!DOCTYPE html>
+<html lang="{{ LANGUAGE_CODE|default:'en' }}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0b0916">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <meta name="robots" content="noindex">
+  <title>Sync lyrics · {{ song.title }} | PYC WarmUp</title>
+  <style>
+    :root {
+      --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --bg: #0b0916;
+      --panel: #131024;
+      --panel-2: #171331;
+      --line: rgba(255, 255, 255, .1);
+      --soft: rgba(255, 255, 255, .5);
+      --purple: #7c6cf0;
+      --orange: #f3864a;
+      --green: #58c98c;
+      --red: #f26d6d;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body { margin: 0; background: var(--bg); color: rgba(255, 255, 255, .9); font-family: var(--sans); }
+    body { min-height: 100vh; }
+
+    button { font: inherit; color: inherit; }
+    :focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
+
+    .wrap { max-width: 1380px; margin: 0 auto; padding: 16px 20px 48px; }
+
+    .topbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+    .back {
+      display: inline-flex; align-items: center; gap: 7px; text-decoration: none;
+      color: rgba(255, 255, 255, .6); font-size: .82rem; font-weight: 600;
+      padding: 8px 11px; border: 1px solid var(--line); border-radius: 10px;
+      transition: .2s;
+    }
+    .back:hover { color: #fff; background: rgba(255, 255, 255, .06); }
+    .title { min-width: 0; }
+    .title h1 { margin: 0; font-size: 1.1rem; font-weight: 650; }
+    .title p { margin: 2px 0 0; font-size: .78rem; color: var(--soft); }
+    .topbar .grow { flex: 1; }
+    .stat {
+      font-family: var(--mono); font-size: .76rem; color: var(--soft);
+      padding: 7px 11px; border: 1px solid var(--line); border-radius: 999px;
+      white-space: nowrap;
+    }
+    .status {
+      font-size: .74rem; font-weight: 600; padding: 7px 11px; border-radius: 999px;
+      border: 1px solid var(--line); color: var(--soft); min-width: 72px; text-align: center;
+      transition: .2s;
+    }
+    .status.is-saving { color: var(--orange); border-color: rgba(243, 134, 74, .35); }
+    .status.is-saved { color: var(--green); border-color: rgba(88, 201, 140, .35); }
+    .status.is-error { color: var(--red); border-color: rgba(242, 109, 109, .45); }
+
+    .btn {
+      display: inline-flex; align-items: center; gap: 7px;
+      border: 1px solid var(--line); background: rgba(255, 255, 255, .045);
+      color: rgba(255, 255, 255, .82); padding: 8px 12px; border-radius: 10px;
+      font-size: .78rem; font-weight: 600; cursor: pointer; transition: .2s; text-decoration: none;
+      white-space: nowrap;
+    }
+    .btn:hover { background: rgba(255, 255, 255, .1); color: #fff; }
+    .btn:disabled { opacity: .4; cursor: not-allowed; }
+    .btn.danger { color: var(--red); border-color: rgba(242, 109, 109, .3); }
+    .btn.danger:hover { background: rgba(242, 109, 109, .12); }
+    .btn.solid { background: var(--purple); border-color: transparent; color: #fff; }
+    .btn.solid:hover { background: #8b7cf5; }
+    .btn.tiny { padding: 5px 8px; font-size: .7rem; border-radius: 8px; }
+
+    .grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(380px, 1fr); gap: 20px; align-items: start; }
+    .grid > * { min-width: 0; }
+    .card { min-width: 0; }
+    .left { position: sticky; top: 16px; }
+    @media (max-width: 1020px) { .left { position: static; } .grid { grid-template-columns: 1fr; } }
+
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+
+    .video-shell { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; overflow: hidden; }
+    .poster {
+      position: absolute; inset: 0; z-index: 2; display: none; place-items: center;
+      background: #000 center / cover no-repeat;
+    }
+    .poster.is-visible { display: grid; }
+    .poster::after {
+      content: ''; position: absolute; inset: 0;
+      background: linear-gradient(180deg, rgba(11, 9, 22, .45), rgba(11, 9, 22, .1) 40%, rgba(11, 9, 22, .75));
+    }
+    .poster-play {
+      position: relative; z-index: 1; width: 68px; height: 68px; border-radius: 50%;
+      display: grid; place-items: center; cursor: pointer; color: #fff;
+      background: rgba(124, 108, 240, .85); border: 1px solid rgba(255, 255, 255, .35);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, .5); transition: transform .2s, background .2s;
+    }
+    .poster-play:hover { transform: scale(1.06); background: var(--purple); }
+    .poster-play svg { width: 28px; height: 28px; margin-left: 3px; }
+    #yt-player, #yt-player iframe, .player-mount, .click-catcher { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+    .click-catcher { background: transparent; cursor: pointer; z-index: 1; }
+    .banner-fallback {
+      position: absolute; inset: 0; z-index: 4; display: none; place-items: center;
+      text-align: center; padding: 22px; background: #0b0916;
+      font-size: .85rem; color: var(--soft); line-height: 1.6;
+    }
+    .banner-fallback.is-visible { display: grid; }
+    .banner-fallback a { color: var(--orange); }
+
+    .controls {
+      display: flex; align-items: center; gap: 9px;
+      padding: 10px 12px; background: #0e0b1c; border-top: 1px solid var(--line);
+    }
+    .ctl {
+      flex: none; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center;
+      background: rgba(255, 255, 255, .06); border: 1px solid var(--line);
+      color: rgba(255, 255, 255, .85); cursor: pointer; transition: .2s;
+    }
+    .ctl:hover { background: rgba(255, 255, 255, .14); }
+    .ctl svg { width: 15px; height: 15px; }
+    .ctl-text { font-size: .62rem; font-weight: 700; }
+
+    .time { font-family: var(--mono); font-size: .7rem; color: var(--soft); white-space: nowrap; }
+    .seek {
+      -webkit-appearance: none; appearance: none; flex: 1; min-width: 60px; height: 5px;
+      border-radius: 999px; cursor: pointer;
+      background: linear-gradient(90deg, var(--purple) var(--progress, 0%), rgba(255, 255, 255, .18) var(--progress, 0%));
+    }
+    .seek::-webkit-slider-thumb { -webkit-appearance: none; width: 13px; height: 13px; border-radius: 50%; background: #fff; }
+    .seek::-moz-range-thumb { width: 13px; height: 13px; border: 0; border-radius: 50%; background: #fff; }
+
+    .stamp-card { margin-top: 14px; padding: 14px; }
+    .stamp-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+    .clock-label { margin: 0; font-size: .61rem; letter-spacing: .18em; text-transform: uppercase; color: var(--soft); font-weight: 700; }
+    .clock { margin: 2px 0 0; font-family: var(--mono); font-size: 2rem; font-weight: 600; letter-spacing: -.02em; line-height: 1; }
+    .stamp-btn {
+      display: inline-flex; align-items: center; gap: 9px;
+      background: linear-gradient(135deg, var(--purple), #9b5cf0);
+      border: 0; border-radius: 12px; padding: 12px 18px;
+      font-size: .86rem; font-weight: 700; color: #fff; cursor: pointer;
+      box-shadow: 0 14px 34px -12px rgba(124, 108, 240, .8);
+      transition: transform .15s, box-shadow .2s;
+    }
+    .stamp-btn:hover { transform: translateY(-1px); box-shadow: 0 18px 40px -12px rgba(124, 108, 240, .9); }
+    .stamp-btn:active { transform: translateY(0); }
+    .stamp-btn kbd {
+      font-family: var(--mono); font-size: .62rem; font-weight: 600;
+      padding: 2px 6px; border-radius: 5px; background: rgba(0, 0, 0, .28);
+      border: 1px solid rgba(255, 255, 255, .18);
+    }
+
+    .target {
+      margin-top: 12px; padding: 10px 12px; border-radius: 10px;
+      background: rgba(255, 255, 255, .035); border: 1px solid var(--line);
+      font-size: .82rem; min-height: 44px;
+      display: flex; align-items: center; gap: 10px;
+    }
+    .target .num { font-family: var(--mono); font-size: .68rem; color: var(--soft); flex: none; }
+    .target .txt { color: rgba(255, 255, 255, .72); }
+    .target.is-empty .txt { color: var(--soft); font-style: italic; }
+
+    .shortcuts { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: .7rem; color: var(--soft); }
+    .shortcuts span { display: inline-flex; align-items: center; gap: 5px; }
+    .shortcuts kbd {
+      font-family: var(--mono); font-size: .63rem; padding: 1px 5px; border-radius: 4px;
+      border: 1px solid var(--line); background: rgba(255, 255, 255, .05); color: rgba(255, 255, 255, .7);
+    }
+
+    .list-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 13px 15px; border-bottom: 1px solid var(--line); flex-wrap: wrap;
+    }
+    .list-head h2 { margin: 0; font-size: .8rem; letter-spacing: .14em; text-transform: uppercase; color: var(--soft); }
+    .list-head .actions { display: flex; align-items: center; gap: 6px; }
+
+    .rows { list-style: none; margin: 0; padding: 6px; max-height: calc(100dvh - 190px); overflow-y: auto; scrollbar-width: thin; }
+    .rows::-webkit-scrollbar { width: 7px; }
+    .rows::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .14); border-radius: 99px; }
+
+    .section-row {
+      margin: 14px 8px 5px; font-size: .6rem; font-weight: 700; letter-spacing: .16em;
+      text-transform: uppercase; color: rgba(243, 134, 74, .8);
+    }
+    .section-row em { font-style: normal; text-transform: none; letter-spacing: 0; color: var(--soft); font-weight: 500; }
+
+    .row {
+      display: flex; align-items: center; gap: 8px;
+      padding: 7px 8px; border-radius: 10px; border: 1px solid transparent;
+      transition: background .15s, border-color .15s;
+    }
+    .row:hover { background: rgba(255, 255, 255, .04); }
+    .row.is-selected { background: rgba(124, 108, 240, .16); border-color: rgba(124, 108, 240, .55); }
+    .row.is-now { box-shadow: inset 3px 0 0 var(--orange); }
+    .row.is-out-of-order .row-time { color: var(--orange); border-color: rgba(243, 134, 74, .4); }
+
+    .row-main {
+      flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px;
+      background: none; border: 0; padding: 4px 2px; text-align: left; cursor: pointer;
+      color: rgba(255, 255, 255, .55); font-size: .88rem; line-height: 1.5;
+    }
+    .row.is-selected .row-main { color: #fff; }
+    .row-num { flex: none; font-family: var(--mono); font-size: .63rem; color: rgba(255, 255, 255, .28); width: 20px; }
+    .row-text { flex: 1; min-width: 0; }
+    .row-text .instr { display: block; font-size: .7rem; font-style: italic; color: rgba(255, 255, 255, .3); }
+
+    .row-time {
+      flex: none; font-family: var(--mono); font-size: .7rem; color: rgba(255, 255, 255, .35);
+      padding: 3px 7px; border: 1px solid transparent; border-radius: 7px; min-width: 58px; text-align: right;
+    }
+    .row.has-time .row-time { color: var(--green); border-color: rgba(88, 201, 140, .28); background: rgba(88, 201, 140, .08); }
+
+    .row-actions { flex: none; display: flex; gap: 4px; opacity: 0; transition: opacity .15s; }
+    .row:hover .row-actions, .row.is-selected .row-actions { opacity: 1; }
+    .row-actions button {
+      width: 27px; height: 27px; border-radius: 7px; display: grid; place-items: center;
+      background: rgba(255, 255, 255, .05); border: 1px solid var(--line);
+      color: rgba(255, 255, 255, .6); cursor: pointer; font-size: .72rem;
+    }
+    .row-actions button:hover { background: rgba(255, 255, 255, .13); color: #fff; }
+
+    .empty { padding: 40px 20px; text-align: center; color: var(--soft); font-size: .86rem; }
+
+    .toast {
+      position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 20px);
+      background: #211a3d; border: 1px solid var(--line); color: #fff;
+      padding: 10px 16px; border-radius: 10px; font-size: .8rem;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, .5); opacity: 0; pointer-events: none;
+      transition: opacity .25s, transform .25s; z-index: 50;
+    }
+    .toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
+    .toast.is-error { border-color: rgba(242, 109, 109, .5); }
+
+    @media (max-width: 620px) {
+      .wrap { padding: 12px 12px 32px; }
+      .clock { font-size: 1.5rem; }
+      .stamp-btn { width: 100%; justify-content: center; }
+      .rows { max-height: none; }
+      .row-actions { opacity: 1; }
+      .controls { gap: 6px; padding: 10px; }
+      .ctl { width: 30px; height: 30px; }
+      .seek { min-width: 44px; }
+      .time { font-size: .62rem; }
+    }
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="m16 9 5 6"/><path d="m21 9-5 6"/></symbol>
+  </svg>
+
+  <div class="wrap">
+    <header class="topbar">
+      <a class="back" href="{% url 'song_immersive' song.slug %}">&larr; {% trans "Immersive view" %}</a>
+      <div class="title">
+        <h1>{% trans "Sync lyrics" %}</h1>
+        <p>{{ song.title }}{% if song.primary_composer_name %} · {{ song.primary_composer_name }}{% endif %}</p>
+      </div>
+      <span class="grow"></span>
+      <span class="stat" id="stat">{{ synced_count }}/{{ total_count }} {% trans "timed" %}</span>
+      <span class="status" id="status" role="status" aria-live="polite">{% trans "Ready" %}</span>
+      <a class="btn" href="{{ song.get_absolute_url }}">{% trans "Song page" %}</a>
+    </header>
+
+    <div class="grid" id="sync"
+         data-video-id="{{ video_id }}"
+         data-save-url="{% url 'youtube_timestamps' song.slug %}"
+         data-total="{{ total_count }}">
+
+      <section class="left" aria-label="{% trans 'Video player' %}">
+        <div class="card">
+          <div class="video-shell">
+            <div class="player-mount"><div id="yt-player"></div></div>
+            <button class="click-catcher" type="button" id="click-catcher" aria-label="{% trans 'Play or pause' %}"></button>
+            <div class="poster is-visible" id="poster"
+                 style="background-image:url('https://i.ytimg.com/vi/{{ video_id }}/hqdefault.jpg')">
+              <button class="poster-play" type="button" id="poster-play" aria-label="{% trans 'Play video' %}">
+                <svg><use href="#i-play"></use></svg>
+              </button>
+            </div>
+            <div class="banner-fallback" id="fallback">
+              <p>{% trans "The video could not load." %}<br>
+                <a href="https://www.youtube.com/watch?v={{ video_id }}" target="_blank" rel="noopener">{% trans "Open on YouTube" %}</a>
+              </p>
+            </div>
+          </div>
+          <div class="controls">
+            <button class="ctl" type="button" id="play-btn" aria-label="{% trans 'Play or pause' %}">
+              <svg id="play-icon"><use href="#i-play"></use></svg>
+            </button>
+            <button class="ctl" type="button" id="back-btn" aria-label="{% trans 'Back 5 seconds' %}"><span class="ctl-text">-5</span></button>
+            <button class="ctl" type="button" id="fwd-btn" aria-label="{% trans 'Forward 5 seconds' %}"><span class="ctl-text">+5</span></button>
+            <div class="time"><span id="cur">0:00.0</span><span class="sep">/</span><span id="dur">0:00.0</span></div>
+            <input class="seek" id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="{% trans 'Seek' %}">
+            <button class="ctl" type="button" id="mute-btn" aria-label="{% trans 'Mute' %}">
+              <svg id="mute-icon"><use href="#i-volume"></use></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="card stamp-card">
+          <div class="stamp-top">
+            <div>
+              <p class="clock-label">{% trans "Current time" %}</p>
+              <p class="clock" id="clock">0:00.0</p>
+            </div>
+            <button class="stamp-btn" type="button" id="stamp-btn">
+              {% trans "Stamp line" %} <kbd>space</kbd>
+            </button>
+          </div>
+
+          <div class="target is-empty" id="target">
+            <span class="num" id="target-num">—</span>
+            <span class="txt" id="target-text">{% trans "Select a lyric line to begin." %}</span>
+          </div>
+
+          <div class="shortcuts">
+            <span><kbd>space</kbd> {% trans "stamp + next" %}</span>
+            <span><kbd>↑</kbd><kbd>↓</kbd> {% trans "choose line" %}</span>
+            <span><kbd>enter</kbd> {% trans "play from line" %}</span>
+            <span><kbd>←</kbd><kbd>→</kbd> {% trans "seek 2s" %}</span>
+            <span><kbd>k</kbd> {% trans "play/pause" %}</span>
+            <span><kbd>⌫</kbd> {% trans "clear line" %}</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" aria-label="{% trans 'Lyric lines' %}">
+        <div class="list-head">
+          <h2>{% trans "Lyric lines" %}</h2>
+          <div class="actions">
+            <button class="btn tiny" type="button" data-shift="-0.1" title="{% trans 'Shift every timing earlier' %}">−0.1s</button>
+            <button class="btn tiny" type="button" data-shift="0.1" title="{% trans 'Shift every timing later' %}">+0.1s</button>
+            <button class="btn tiny danger" type="button" id="clear-all">{% trans "Clear all" %}</button>
+          </div>
+        </div>
+
+        <ol class="rows" id="rows">
+          {% for row in rows %}
+            {% if row.starts_section %}
+            <li class="section-row">
+              {{ row.line.section.name }}{% if row.line.section.instruction %} <em>{{ row.line.section.instruction }}</em>{% endif %}
+            </li>
+            {% endif %}
+            <li class="row{% if row.timed %} has-time{% endif %}"
+                data-line-id="{{ row.line.id }}"
+                {% if row.timed %}data-time="{{ row.time|floatformat:3 }}"{% endif %}>
+              <button class="row-main" type="button" data-action="select">
+                <span class="row-num">{{ forloop.counter|stringformat:"02d" }}</span>
+                <span class="row-text">{{ row.line.text }}{% if row.line.instruction %}<span class="instr">{{ row.line.instruction }}</span>{% endif %}</span>
+              </button>
+              <span class="row-time" data-time-label>{% if row.timed %}{{ row.time_label }}{% else %}--:--{% endif %}</span>
+              <span class="row-actions">
+                <button type="button" data-action="play" title="{% trans 'Play from this line' %}" aria-label="{% trans 'Play from this line' %}">&#9654;</button>
+                <button type="button" data-action="stamp" title="{% trans 'Stamp current time on this line' %}" aria-label="{% trans 'Stamp current time on this line' %}">&#9679;</button>
+                <button type="button" data-action="clear" title="{% trans 'Clear this timing' %}" aria-label="{% trans 'Clear this timing' %}">&times;</button>
+              </span>
+            </li>
+          {% empty %}
+            <li class="empty">{% trans "This song has no lyric lines yet. Add lyrics on the song page first." %}</li>
+          {% endfor %}
+        </ol>
+      </section>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="{% static 'js/youtube_sync.js' %}" defer></script>
+</body>
+</html>
